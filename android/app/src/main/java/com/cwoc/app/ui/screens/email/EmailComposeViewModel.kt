@@ -798,7 +798,7 @@ class EmailComposeViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             // Get all draft chits
-            val allChits = chitDao.getAllNonDeleted().first()
+            val allChits = chitDao.getAllNonDeletedLight().first()
             val drafts = allChits.filter { it.emailStatus == "draft" }
 
             val existingDraft = if (isForward) {

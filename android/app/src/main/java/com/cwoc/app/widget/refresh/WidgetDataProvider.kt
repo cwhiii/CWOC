@@ -153,7 +153,7 @@ object WidgetDataProvider {
             val settings = db.settingsDao().get()
             val lockedFilters = parseLockedFilters(settings?.omniLockedFilters)
 
-            val allChits = db.chitDao().getAllNonDeletedSnapshot()
+            val allChits = db.chitDao().getAllNonDeletedLightSnapshot()
                 .filter { !it.archived }
 
             // Apply locked filters if any
@@ -210,7 +210,7 @@ object WidgetDataProvider {
     suspend fun getChecklistChits(context: Context): List<WidgetChecklistSummary> {
         val db = getDatabase(context)
         return try {
-            db.chitDao().getAllNonDeletedSnapshot()
+            db.chitDao().getAllNonDeletedLightSnapshot()
                 .filter { chit ->
                     !chit.archived &&
                     !chit.checklist.isNullOrBlank() &&
@@ -361,7 +361,7 @@ object WidgetDataProvider {
     suspend fun getProjectChits(context: Context): List<WidgetProjectSummary> {
         val db = getDatabase(context)
         return try {
-            db.chitDao().getAllNonDeletedSnapshot()
+            db.chitDao().getAllNonDeletedLightSnapshot()
                 .filter { it.isProjectMaster && !it.archived }
                 .map { chit ->
                     WidgetProjectSummary(
@@ -456,7 +456,7 @@ object WidgetDataProvider {
             val startDate = LocalDate.parse(weekStartDate)
             val today = LocalDate.now()
 
-            val allChits = db.chitDao().getAllNonDeletedSnapshot()
+            val allChits = db.chitDao().getAllNonDeletedLightSnapshot()
                 .filter { !it.archived }
 
             val dayCounts = (0 until 7).map { offset ->

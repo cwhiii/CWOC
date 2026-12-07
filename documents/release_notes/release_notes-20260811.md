@@ -1,0 +1,2 @@
+## cwoc_app-20260811_0634
+Fixed a crash when opening the Email zone in the chit editor. The zone hosts two independently scrollable sections (address header and body) plus a toolbar pinned above the keyboard, all of which need a bounded height, but it was being rendered inside the editor's scrolling column — which hands children an infinite maximum height and makes `verticalScroll` throw. The Email zone now renders directly into the editor Box like the Notes zone does, so the address header's 40% height cap and the body's fill-remaining-space behavior both work as designed.

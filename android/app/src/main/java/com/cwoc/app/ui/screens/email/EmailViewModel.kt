@@ -156,7 +156,7 @@ class EmailViewModel @Inject constructor(
     init {
         // Observe all chits for email filtering and nested chit lookup
         viewModelScope.launch {
-            chitRepository.getAllNonDeleted().collect { chits ->
+            chitRepository.getAllNonDeletedLight().collect { chits ->
                 allChits = chits
                 allEmailChits = chits.filter { chit ->
                     chit.emailMessageId != null || chit.emailStatus != null

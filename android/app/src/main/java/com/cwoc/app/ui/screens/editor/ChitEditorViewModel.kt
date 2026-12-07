@@ -510,7 +510,7 @@ class ChitEditorViewModel @Inject constructor(
     fun loadAvailableChitsForPicker() {
         viewModelScope.launch {
             val currentId = _formState.value.id
-            val allChits = chitDao.getAllNonDeletedSnapshot()
+            val allChits = chitDao.getIdTitleSnapshot()
             _availableChitsForPicker.value = allChits
                 .filter { it.id != currentId && !it.title.isNullOrBlank() }
                 .sortedBy { it.title?.lowercase() }
@@ -593,7 +593,7 @@ class ChitEditorViewModel @Inject constructor(
             val currentId = _formState.value.id
             val lowerQuery = query.lowercase()
             // Get all non-deleted chits and filter by title
-            val allChits = chitDao.getAllNonDeletedSnapshot()
+            val allChits = chitDao.getIdTitleSnapshot()
             val matches = allChits
                 .filter { it.id != currentId && it.title != null && it.title.lowercase().contains(lowerQuery) }
                 .take(8)

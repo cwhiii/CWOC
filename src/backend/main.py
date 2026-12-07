@@ -221,6 +221,7 @@ from src.backend.migrations import (
     migrate_add_badges_table,
     migrate_add_location_vault_toggle,
     migrate_add_multiple_locations,
+    migrate_add_settings_modified_datetime,
 )
 
 # Initialize database and run all migrations (same order as before)
@@ -324,6 +325,7 @@ migrate_seed_extended_colors()
 migrate_add_badges_table()
 migrate_add_location_vault_toggle()
 migrate_add_multiple_locations()
+migrate_add_settings_modified_datetime()
 seed_version_info()
 
 # Seed standard custom objects for all active users (if not already seeded)

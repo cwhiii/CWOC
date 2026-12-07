@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.cwoc.app.data.local.entity.ChitAlertProjection
 import com.cwoc.app.data.local.entity.ChitEntity
+import com.cwoc.app.data.local.entity.ChitIdTitle
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -20,13 +21,18 @@ interface ChitDao {
     @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND status IS NOT NULL AND status = :status")
     fun getTasksByStatus(status: String): Flow<List<ChitEntity>>
 
-    @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND note IS NOT NULL AND note != '' AND status IS NULL AND startDatetime IS NULL AND endDatetime IS NULL")
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 0 AND archived = 0 AND note IS NOT NULL AND note != '' AND status IS NULL AND startDatetime IS NULL AND endDatetime IS NULL")
     fun getNoteChits(): Flow<List<ChitEntity>>
 
     @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND (startDatetime IS NOT NULL OR endDatetime IS NOT NULL)")
     fun getCalendarChits(): Flow<List<ChitEntity>>
 
-    @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND (startDatetime BETWEEN :dayStart AND :dayEnd OR endDatetime BETWEEN :dayStart AND :dayEnd OR (startDatetime <= :dayStart AND endDatetime >= :dayEnd) OR dueDatetime BETWEEN :dayStart AND :dayEnd OR pointInTime BETWEEN :dayStart AND :dayEnd)")
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 0 AND archived = 0 AND (startDatetime BETWEEN :dayStart AND :dayEnd OR endDatetime BETWEEN :dayStart AND :dayEnd OR (startDatetime <= :dayStart AND endDatetime >= :dayEnd) OR dueDatetime BETWEEN :dayStart AND :dayEnd OR pointInTime BETWEEN :dayStart AND :dayEnd)")
+    /**
+     * Calendar day-range query. Email chits (keyed on pointInTime) are included,
+     * so this MUST use the light column set — a month view over a full email
+     * corpus with untruncated bodies exhausts the Java heap.
+     */
     fun getChitsForDay(dayStart: String, dayEnd: String): Flow<List<ChitEntity>>
 
     /** All recurring chits (for recurrence expansion into any date range). */
@@ -67,7 +73,7 @@ interface ChitDao {
     @Query("DELETE FROM chits WHERE id = :id")
     suspend fun hardDelete(id: String)
 
-    @Query("SELECT * FROM chits WHERE deleted = 1")
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 1")
     fun getDeletedChits(): Flow<List<ChitEntity>>
 
     // Phase 2 — Sync version update
@@ -110,13 +116,33 @@ interface ChitDao {
     @Query("SELECT * FROM chits WHERE deleted = 0")
     fun getAllNonDeleted(): Flow<List<ChitEntity>>
 
+    /**
+     * All non-deleted chits WITHOUT heavy content — note and email bodies are
+     * truncated in SQL so a 1000+ chit corpus with full email HTML/text bodies
+     * doesn't exhaust the Java heap when held by always-on list flows
+     * (email inbox, omni view, search index, unread badge).
+     * Truncation mirrors the web's list behavior (3000-char body cap for
+     * smart-link detection, short note previews). Full bodies load on demand
+     * via getById() when a chit is opened, replied to, or forwarded.
+     */
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 0")
+    fun getAllNonDeletedLight(): Flow<List<ChitEntity>>
+
     /** All non-deleted chits as a one-shot suspend query (for autocomplete/search). */
     @Query("SELECT * FROM chits WHERE deleted = 0")
     suspend fun getAllNonDeletedSnapshot(): List<ChitEntity>
 
+    /** One-shot light variant of [getAllNonDeletedLight] (for widgets and one-shot list work). */
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 0")
+    suspend fun getAllNonDeletedLightSnapshot(): List<ChitEntity>
+
+    /** Minimal (id, title) projection of non-deleted chits — for pickers/autocomplete. */
+    @Query("SELECT id, title FROM chits WHERE deleted = 0")
+    suspend fun getIdTitleSnapshot(): List<ChitIdTitle>
+
     // Phase 4 — Widget suspend queries (non-Flow for RemoteViews context)
 
-    @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND (startDatetime BETWEEN :dayStart AND :dayEnd OR endDatetime BETWEEN :dayStart AND :dayEnd OR (startDatetime <= :dayStart AND endDatetime >= :dayEnd) OR dueDatetime BETWEEN :dayStart AND :dayEnd OR pointInTime BETWEEN :dayStart AND :dayEnd) ORDER BY startDatetime ASC")
+    @Query("SELECT id, title, substr(note, 1, 2000) AS note, tags, startDatetime, endDatetime, dueDatetime, pointInTime, completedDatetime, status, priority, severity, checklist, alarm, notification, recurrence, recurrenceId, recurrenceRule, recurrenceExceptions, location, locations, color, people, pinned, archived, deleted, createdDatetime, modifiedDatetime, isProjectMaster, childChits, allDay, timezone, alerts, progressPercent, timeEstimate, weatherData, healthData, habit, habitGoal, habitSuccess, showOnCalendar, habitResetPeriod, habitLastActionDate, habitHideOverall, perpetual, shares, stealth, assignedTo, ownerId, hasUnviewedConflict, availability, snoozedUntil, prerequisites, syncVersion, lastSyncedAt, ownerDisplayName, ownerUsername, emailMessageId, emailFrom, emailTo, emailCc, emailBcc, emailSubject, substr(emailBodyText, 1, 4000) AS emailBodyText, emailDate, emailFolder, emailStatus, emailRead, emailInReplyTo, emailReferences, substr(emailBodyHtml, 1, 2000) AS emailBodyHtml, emailAccountId, emailSendAt, emailRequestReadReceipt, attachments, checklistAutosave, nestThreadId, autoCompleteChecklist, threadId, isDirty, dirtyFields, conflictFields FROM chits WHERE deleted = 0 AND archived = 0 AND (startDatetime BETWEEN :dayStart AND :dayEnd OR endDatetime BETWEEN :dayStart AND :dayEnd OR (startDatetime <= :dayStart AND endDatetime >= :dayEnd) OR dueDatetime BETWEEN :dayStart AND :dayEnd OR pointInTime BETWEEN :dayStart AND :dayEnd) ORDER BY startDatetime ASC")
     suspend fun getChitsForDaySuspend(dayStart: String, dayEnd: String): List<ChitEntity>
 
     @Query("SELECT * FROM chits WHERE deleted = 0 AND archived = 0 AND status IN ('ToDo', 'In Progress') ORDER BY dueDatetime ASC LIMIT 5")

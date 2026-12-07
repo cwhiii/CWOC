@@ -50,6 +50,7 @@ def _deserialize_chit_for_sync(chit: dict) -> dict:
     chit["alarm"] = bool(chit.get("alarm"))
     chit["notification"] = bool(chit.get("notification"))
     chit["alerts"] = deserialize_json_field(chit.get("alerts"))
+    chit["locations"] = deserialize_json_field(chit.get("locations"))
     chit["recurrence_rule"] = deserialize_json_field(chit.get("recurrence_rule"))
     chit["recurrence_exceptions"] = deserialize_json_field(chit.get("recurrence_exceptions"))
     chit["weather_data"] = deserialize_json_field(chit.get("weather_data"))
@@ -327,7 +328,7 @@ def get_sync_changes(
 _MERGE_FIELDS = [
     "title", "note", "tags", "status", "priority", "severity",
     "checklist", "people", "start_datetime", "end_datetime", "due_datetime",
-    "all_day", "color", "location", "alerts", "recurrence_rule",
+    "all_day", "color", "location", "locations", "alerts", "recurrence_rule",
     "recurrence_exceptions", "deleted", "pinned", "archived",
     "assigned_to", "shares", "child_chits", "is_project_master",
     "habit", "habit_goal", "snoozed_until", "prerequisites", "availability",
@@ -335,7 +336,7 @@ _MERGE_FIELDS = [
 
 # JSON-serialized fields that need deserialization before comparison (chits)
 _JSON_MERGE_FIELDS = frozenset([
-    "tags", "checklist", "people", "alerts",
+    "tags", "checklist", "people", "alerts", "locations",
     "recurrence_rule", "recurrence_exceptions",
     "child_chits", "shares", "prerequisites",
 ])
@@ -586,6 +587,7 @@ def _build_chit_insert_values(chit: dict, user_id: str, sync_version: int, curre
         chit.get("recurrence"),
         chit.get("recurrence_id"),
         chit.get("location"),
+        serialize_json_field(chit.get("locations")),
         chit.get("color"),
         serialize_json_field(chit.get("people")),
         1 if chit.get("pinned") else 0,
@@ -643,7 +645,7 @@ _INSERT_CHIT_SQL = """
     INSERT INTO chits (
         id, title, note, tags, start_datetime, end_datetime, due_datetime, point_in_time,
         completed_datetime, status, priority, severity, checklist, alarm, notification,
-        recurrence, recurrence_id, location, color, people, pinned, archived,
+        recurrence, recurrence_id, location, locations, color, people, pinned, archived,
         deleted, created_datetime, modified_datetime, is_project_master, child_chits,
         all_day, timezone, alerts, recurrence_rule, recurrence_exceptions,
         weather_data, health_data, habit, habit_goal, habit_success, show_on_calendar,
@@ -657,7 +659,7 @@ _INSERT_CHIT_SQL = """
     ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     )
 """
 
@@ -693,6 +695,7 @@ def _build_chit_update_values(chit: dict, sync_version: int, current_time: str, 
         chit.get("recurrence"),
         chit.get("recurrence_id"),
         chit.get("location"),
+        serialize_json_field(chit.get("locations")),
         chit.get("color"),
         serialize_json_field(chit.get("people")),
         1 if chit.get("pinned") else 0,
@@ -750,7 +753,7 @@ _UPDATE_CHIT_SQL = """
         title = ?, note = ?, tags = ?, start_datetime = ?, end_datetime = ?,
         due_datetime = ?, point_in_time = ?, completed_datetime = ?, status = ?,
         priority = ?, severity = ?, checklist = ?, alarm = ?, notification = ?,
-        recurrence = ?, recurrence_id = ?, location = ?, color = ?, people = ?,
+        recurrence = ?, recurrence_id = ?, location = ?, locations = ?, color = ?, people = ?,
         pinned = ?, archived = ?, deleted = ?, modified_datetime = ?,
         is_project_master = ?, child_chits = ?, all_day = ?, timezone = ?,
         alerts = ?, recurrence_rule = ?, recurrence_exceptions = ?,

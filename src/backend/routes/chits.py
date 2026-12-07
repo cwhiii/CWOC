@@ -550,7 +550,7 @@ def create_chit(chit: Chit, request: Request):
                 email_status, email_read, email_in_reply_to, email_references,
                 attachments, availability, snoozed_until, prerequisites,
                 checklist_autosave, auto_complete_checklist, sync_version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 chit_id,
@@ -731,6 +731,7 @@ def get_chit(chit_id: str, request: Request):
         chit["pinned"] = bool(chit.get("pinned"))
         chit["archived"] = bool(chit.get("archived"))
         chit["alerts"] = deserialize_json_field(chit.get("alerts"))
+        chit["locations"] = deserialize_json_field(chit.get("locations"))
         chit["recurrence_rule"] = deserialize_json_field(chit.get("recurrence_rule"))
         chit["recurrence_exceptions"] = deserialize_json_field(chit.get("recurrence_exceptions"))
         chit["weather_data"] = deserialize_json_field(chit.get("weather_data"))
@@ -1093,7 +1094,7 @@ def update_chit(chit_id: str, chit: Chit, request: Request):
                 INSERT INTO chits (
                     id, title, note, tags, start_datetime, end_datetime, due_datetime, point_in_time,
                     completed_datetime, status, priority, severity, checklist, alarm, notification,
-                    recurrence, recurrence_id, location, color, people, pinned, archived,
+                    recurrence, recurrence_id, location, locations, color, people, pinned, archived,
                     deleted, created_datetime, modified_datetime, is_project_master, child_chits, all_day, timezone, alerts,
                     recurrence_rule, recurrence_exceptions, weather_data, health_data,
                     habit, habit_goal, habit_success, show_on_calendar,
@@ -1105,7 +1106,7 @@ def update_chit(chit_id: str, chit: Chit, request: Request):
                     email_status, email_read, email_in_reply_to, email_references,
                     attachments, availability, snoozed_until, prerequisites,
                     checklist_autosave, auto_complete_checklist, sync_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     chit_id,
@@ -1126,6 +1127,7 @@ def update_chit(chit_id: str, chit: Chit, request: Request):
                     chit.recurrence,
                     chit.recurrence_id,
                     chit.location,
+                    serialize_json_field(chit.locations),
                     chit.color,
                     serialize_json_field(chit.people),
                     chit.pinned,

@@ -29,7 +29,7 @@ class EmailBadgeViewModel @Inject constructor(
      * - It is not deleted
      * - emailRead is not true (null or false)
      */
-    val unreadCount: StateFlow<Int> = chitDao.getAllNonDeleted()
+    val unreadCount: StateFlow<Int> = chitDao.getAllNonDeletedLight()
         .map { allChits ->
             allChits.count { chit ->
                 chit.emailMessageId != null &&

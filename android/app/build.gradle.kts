@@ -13,8 +13,8 @@ android {
         applicationId = "com.cwoc.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "cwoc_app-20260530_1409"
+        versionCode = 12
+        versionName = "cwoc_app-20261204_1726"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

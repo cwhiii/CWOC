@@ -4960,3 +4960,35 @@ def migrate_add_multiple_locations():
     finally:
         if conn:
             conn.close()
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Migration: Add modified_datetime to settings (sync push needs it)
+# ═══════════════════════════════════════════════════════════════════════════
+def migrate_add_settings_modified_datetime():
+    """Add modified_datetime column to the settings table.
+
+    The mobile settings push path (sync.py _apply_settings_from_push and the
+    pre-update SELECT) reads and writes settings.modified_datetime for
+    last-writer-wins conflict resolution. The column was never created, so
+    every settings push from the app errored with
+    "no such column: modified_datetime" and the app re-pushed forever.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(settings)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if "modified_datetime" not in columns:
+            cursor.execute("ALTER TABLE settings ADD COLUMN modified_datetime TEXT")
+            # Seed from sync_version bump time if available; NULL is fine —
+            # the LWW comparison treats NULL as "" (oldest).
+            conn.commit()
+            logger.info("Added modified_datetime column to settings table")
+        else:
+            logger.info("settings.modified_datetime already present — skipping")
+    except Exception as e:
+        logger.error(f"Error adding settings.modified_datetime: {str(e)}")
+        raise
+    finally:
+        if conn:
+            conn.close()

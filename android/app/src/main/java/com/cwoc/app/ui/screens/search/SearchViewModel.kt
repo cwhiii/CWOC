@@ -76,7 +76,7 @@ class SearchViewModel @Inject constructor(
      */
     val results: StateFlow<List<SearchResult>> = combine(
         query.debounce(300L),
-        chitRepository.getAllNonDeleted(),
+        chitRepository.getAllNonDeletedLight(),
         statusFilter,
         priorityFilter,
         emailFilter

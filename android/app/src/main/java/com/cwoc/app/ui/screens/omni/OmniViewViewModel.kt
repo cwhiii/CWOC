@@ -353,7 +353,7 @@ class OmniViewViewModel @Inject constructor(
      */
     private fun observeChits() {
         viewModelScope.launch {
-            chitRepository.getAllNonDeleted().collect { allChits ->
+            chitRepository.getAllNonDeletedLight().collect { allChits ->
                 val now = Instant.now()
                 val zone = ZoneId.systemDefault()
 

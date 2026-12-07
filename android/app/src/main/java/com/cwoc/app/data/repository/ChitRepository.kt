@@ -93,6 +93,8 @@ class ChitRepository @Inject constructor(
 
     /** All non-deleted chits (for search). */
     fun getAllNonDeleted(): Flow<List<ChitEntity>> = chitDao.getAllNonDeleted()
+    /** All non-deleted chits with heavy content truncated (for always-on list flows). */
+    fun getAllNonDeletedLight(): Flow<List<ChitEntity>> = chitDao.getAllNonDeletedLight()
 
     /** Mark a chit as dirty with specific fields. */
     suspend fun markDirty(id: String, field: String) {

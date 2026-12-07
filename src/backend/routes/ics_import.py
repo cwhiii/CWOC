@@ -335,14 +335,14 @@ async def import_ics(body: ICSImportRequest, request: Request):
                     INSERT INTO chits (
                         id, title, note, tags, start_datetime, end_datetime, due_datetime,
                         completed_datetime, status, priority, severity, checklist, alarm, notification,
-                        recurrence, recurrence_id, location, color, people, pinned, archived,
+                        recurrence, recurrence_id, location, locations, color, people, pinned, archived,
                         deleted, created_datetime, modified_datetime, is_project_master, child_chits,
                         all_day, alerts, recurrence_rule, recurrence_exceptions, weather_data, health_data,
                         habit, habit_goal, habit_success, show_on_calendar,
                         habit_reset_period, habit_last_action_date, habit_hide_overall, perpetual,
                         owner_id, owner_display_name, owner_username,
                         shares, stealth, assigned_to
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         chit["id"],
@@ -362,6 +362,7 @@ async def import_ics(body: ICSImportRequest, request: Request):
                         chit["recurrence"],
                         chit["recurrence_id"],
                         chit["location"],
+                        serialize_json_field([{"address": chit["location"], "label": None, "lat": None, "lon": None, "is_primary": True}]) if chit["location"] else None,
                         chit["color"],
                         serialize_json_field(chit["people"]),
                         chit["pinned"],

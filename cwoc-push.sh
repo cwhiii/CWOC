@@ -7,7 +7,7 @@ clear
 
 SERVER="root@192.168.1.111"
 REMOTE_BASE="/app"
-LOCAL_ROOT="/home/cwhiii/Sync/Secondary Data/Development/CWOC"
+LOCAL_ROOT="/home/cwhiii/Sync/vault/Secondary Data/Development/CWOC"
 
 # ── SSH Multiplexing Setup ────────────────────────────────────────────────
 # All ssh/rsync calls reuse a single connection via ControlMaster socket.
