@@ -18,8 +18,10 @@ import java.util.concurrent.TimeUnit
  * Rewrites requests to the currently active URL (primary or fallback),
  * and on connection-level failures, retries the request on the fallback URL.
  *
- * Only connection failures trigger fallback — HTTP error responses (4xx, 5xx)
- * are returned as-is since they indicate the server IS reachable.
+ * Only "can't reach the server" failures trigger fallback (connection refused,
+ * unknown host, connect timeout). HTTP error responses (4xx, 5xx) and read
+ * timeouts are returned/thrown as-is since they mean the server IS reachable.
+ * When both URLs fail, the thrown IOException carries both error messages.
  *
  * Validates: Requirements 2.1–2.7
  */
@@ -29,10 +31,20 @@ class NetworkFallbackInterceptor(
 
     companion object {
         private const val TAG = "CWOC_FALLBACK"
+        private const val WS_SYNC_PATH = "/ws/sync"
     }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
+
+        // WebSocket connections choose their own URL (primary vs fallback) in
+        // WebSocketClient. Rewriting them here silently sent "fallback" attempts to
+        // the active LAN URL; the connection then opened and the app wrongly switched
+        // to Tailscale mode ("Connected via Tailscale" while on LAN). Pass through.
+        if (originalRequest.url.encodedPath == WS_SYNC_PATH) {
+            Log.d(TAG, "WebSocket request — not rewritten: ${originalRequest.url.host}")
+            return chain.proceed(originalRequest)
+        }
 
         // Resolve the currently active URL (primary or fallback depending on state)
         val activeUrl = fallbackState.resolveActiveUrl()
@@ -45,9 +57,17 @@ class NetworkFallbackInterceptor(
         val request = rewriteUrl(originalRequest, activeUrl)
         Log.d(TAG, "Attempting request to active URL: $activeUrl (path: ${originalRequest.url.encodedPath})")
 
+        // Full syncs (since=0) can take the server a long time to build. Keep the 5s
+        // connect timeout (that's the "can't reach it" check) but drop the read timeout
+        // so a server that is still working is never cut off.
+        val baseChain = if (isFullSyncRequest(originalRequest)) {
+            Log.d(TAG, "Full sync request — read timeout disabled (connect timeout stays 5s)")
+            chain.withReadTimeout(0, TimeUnit.MILLISECONDS)
+        } else chain
+
         return try {
             // Use 5s connect timeout for the primary attempt
-            val response = chain.withConnectTimeout(5, TimeUnit.SECONDS).proceed(request)
+            val response = baseChain.withConnectTimeout(5, TimeUnit.SECONDS).proceed(request)
             Log.d(TAG, "Request succeeded on active URL: $activeUrl (status: ${response.code})")
             response
         } catch (e: Exception) {
@@ -59,35 +79,50 @@ class NetworkFallbackInterceptor(
 
             Log.w(TAG, "Connection failure on active URL ($activeUrl): ${e.javaClass.simpleName} - ${e.message}")
 
-            // Check if fallback is available
-            if (!fallbackState.hasFallback()) {
-                Log.w(TAG, "No fallback URL available, rethrowing original exception")
+            // Pick the OTHER network. When already in fallback mode the active URL IS
+            // the fallback, so the alternative is the primary — retrying the fallback
+            // URL again (the old behavior) meant LAN was never tried.
+            val wasFallback = fallbackState.isFallback.value
+            val fallbackUrl = (if (wasFallback) fallbackState.primaryUrl else fallbackState.fallbackUrl)
+                ?.takeIf { !fallbackState.isSameHost(it, activeUrl) }
+            if (fallbackUrl == null) {
+                Log.w(TAG, "No alternate URL available (inFallback=$wasFallback), rethrowing original exception")
                 throw e
             }
 
-            // Get the fallback URL
-            val fallbackUrl = fallbackState.fallbackUrl
-                ?: throw e // Shouldn't happen after hasFallback() check, but be safe
-
-            Log.d(TAG, "Retrying request on fallback URL: $fallbackUrl (path: ${originalRequest.url.encodedPath})")
+            Log.d(TAG, "Retrying request on alternate URL: $fallbackUrl (inFallback=$wasFallback, path: ${originalRequest.url.encodedPath})")
 
             // Rewrite original request to fallback URL
             val fallbackRequest = rewriteUrl(originalRequest, fallbackUrl)
 
             try {
                 // Use 5s connect timeout for the fallback attempt
-                val response = chain.withConnectTimeout(5, TimeUnit.SECONDS).proceed(fallbackRequest)
+                val response = baseChain.withConnectTimeout(5, TimeUnit.SECONDS).proceed(fallbackRequest)
                 Log.d(TAG, "Fallback request succeeded on: $fallbackUrl (status: ${response.code})")
 
-                // Fallback succeeded — update state
-                fallbackState.switchToFallback()
-                Log.i(TAG, "Switched to fallback URL: $fallbackUrl")
+                // Alternate succeeded — move the app onto it
+                if (wasFallback) {
+                    fallbackState.switchToPrimary()
+                    Log.i(TAG, "Primary reachable again — switched back to primary URL: $fallbackUrl")
+                } else {
+                    fallbackState.switchToFallback()
+                    Log.i(TAG, "Switched to fallback URL: $fallbackUrl")
+                }
 
                 response
             } catch (fallbackEx: Exception) {
-                // Both URLs failed — throw the fallback exception
+                // Both URLs failed — report BOTH errors so the user sees why the
+                // primary failed, not just the fallback's error.
                 Log.e(TAG, "Fallback also failed ($fallbackUrl): ${fallbackEx.javaClass.simpleName} - ${fallbackEx.message}")
-                throw fallbackEx
+                val primaryLabel = fallbackState.labelForUrl(activeUrl)
+                val fallbackLabel = fallbackState.labelForUrl(fallbackUrl)
+                val combined = java.io.IOException(
+                    "$primaryLabel ($activeUrl) failed: ${e.message} | " +
+                        "$fallbackLabel ($fallbackUrl) failed: ${fallbackEx.message}",
+                    fallbackEx
+                )
+                combined.addSuppressed(e)
+                throw combined
             }
         }
     }
@@ -113,8 +148,22 @@ class NetworkFallbackInterceptor(
      * Only these exceptions trigger fallback — HTTP errors (4xx, 5xx) do NOT.
      */
     private fun isConnectionFailure(e: Exception): Boolean {
-        return e is ConnectException ||
-               e is SocketTimeoutException ||
-               e is UnknownHostException
+        if (e is ConnectException || e is UnknownHostException) return true
+        // OkHttp raises SocketTimeoutException for BOTH a connect timeout
+        // ("failed to connect to ... after 5000ms") and a read timeout ("timeout" /
+        // "Read timed out"). Only the connect timeout means the server is unreachable;
+        // a read timeout means it answered the connection and is slow, so switching
+        // networks would be wrong.
+        if (e is SocketTimeoutException) {
+            val msg = e.message?.lowercase() ?: return false
+            return msg.contains("connect")
+        }
+        return false
+    }
+
+    /** True for a full sync pull (GET /api/sync/changes with since=0). */
+    private fun isFullSyncRequest(request: Request): Boolean {
+        return request.url.encodedPath == "/api/sync/changes" &&
+            request.url.queryParameter("since") == "0"
     }
 }

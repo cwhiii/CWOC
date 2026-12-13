@@ -145,7 +145,13 @@ interface CwocApiService {
     @GET("/api/sync/changes")
     suspend fun getSyncChanges(
         @Query("since") since: Int,
-        @Query("include") include: String = "chits,contacts,settings"
+        @Query("include") include: String = "chits,contacts,settings",
+        /** Email chit filter: null/"all" = every chit, "exclude" = no email, "only" = email only. */
+        @Query("email") email: String? = null,
+        /** Paging: max chits per page (null = no paging, everything in one reply). */
+        @Query("limit") limit: Int? = null,
+        /** Paging cursor from the previous page's `next_after` (null on the first page). */
+        @Query("after") after: Int? = null
     ): Response<SyncResponseDto>
 
     /**

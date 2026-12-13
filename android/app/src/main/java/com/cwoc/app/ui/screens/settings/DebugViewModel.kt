@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.cwoc.app.data.local.dao.ChitDao
 import com.cwoc.app.data.local.dao.SyncMetadataDao
 import com.cwoc.app.data.repository.SyncResult
+import com.cwoc.app.data.sync.SyncEmailScope
 import com.cwoc.app.data.sync.SyncEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,17 +63,22 @@ class DebugViewModel @Inject constructor(
         }
     }
 
-    fun fullResync() {
+    /** Re-download every chit, contact, and setting except email chits. */
+    fun fullSyncNoEmail() = runFullSync(SyncEmailScope.EXCLUDE_EMAIL, "Full sync (no email)")
+
+    /** Re-download every email chit. */
+    fun fullEmailSync() = runFullSync(SyncEmailScope.EMAIL_ONLY, "Full email sync")
+
+    /** Shared runner for the scoped full syncs (since=0). */
+    private fun runFullSync(scope: SyncEmailScope, label: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true, lastSyncResult = null) }
-
-            val result = syncEngine.performSync(since = 0)
+            val result = syncEngine.performSync(since = 0, emailScope = scope)
             val resultText = when (result) {
-                is SyncResult.Success -> "Full resync success (version=${result.serverVersion})"
+                is SyncResult.Success -> "$label: success (version=${result.serverVersion})"
                 is SyncResult.Error -> "Error: ${result.code} ${result.message}"
                 is SyncResult.NetworkError -> "Network error: ${result.message}"
             }
-
             _uiState.update { it.copy(isSyncing = false, lastSyncResult = resultText) }
             loadDebugInfo()
         }

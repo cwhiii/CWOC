@@ -222,6 +222,8 @@ from src.backend.migrations import (
     migrate_add_location_vault_toggle,
     migrate_add_multiple_locations,
     migrate_add_settings_modified_datetime,
+    migrate_add_sync_version_triggers,
+    migrate_repair_sync_state,
 )
 
 # Initialize database and run all migrations (same order as before)
@@ -326,6 +328,8 @@ migrate_add_badges_table()
 migrate_add_location_vault_toggle()
 migrate_add_multiple_locations()
 migrate_add_settings_modified_datetime()
+migrate_add_sync_version_triggers()
+migrate_repair_sync_state()  # keep last: guards the sync version counter after all migrations
 seed_version_info()
 
 # Seed standard custom objects for all active users (if not already seeded)

@@ -23,6 +23,24 @@ import javax.inject.Singleton
 
 private const val TAG = "CWOC_SYNC"
 
+/**
+ * Which chits a sync pull covers. Email chits carry large bodies and dominate a
+ * full sync, so a full sync can be split into a non-email pull and an email pull.
+ *
+ * @property query value for the server's `email` query parameter (null = all chits)
+ * @property label human-readable name used in logs
+ */
+/** Chits per sync page for email pulls — email bodies are large. */
+private const val EMAIL_PAGE_LIMIT = 50
+/** Chits per sync page otherwise (the server also caps each page by body size). */
+private const val DEFAULT_PAGE_LIMIT = 500
+
+enum class SyncEmailScope(val query: String?, val label: String) {
+    ALL(null, "all"),
+    EXCLUDE_EMAIL("exclude", "no-email"),
+    EMAIL_ONLY("only", "email-only")
+}
+
 @Singleton
 class SyncEngine @Inject constructor(
     private val chitDao: ChitDao,
@@ -40,9 +58,18 @@ class SyncEngine @Inject constructor(
     private val weatherRepository: com.cwoc.app.data.repository.WeatherRepository
 ) {
 
-    suspend fun performSync(since: Int = 0): SyncResult {
+    /**
+     * Pull changes from the server and apply them locally.
+     *
+     * @param since high-water mark to pull from (0 = full sync)
+     * @param emailScope which chits to pull. Partial scopes (EXCLUDE_EMAIL, EMAIL_ONLY)
+     *   never move the high-water mark: doing so would skip the excluded chits that
+     *   changed in the meantime. The next normal sync re-pulls from the existing
+     *   mark, and duplicate upserts are harmless.
+     */
+    suspend fun performSync(since: Int = 0, emailScope: SyncEmailScope = SyncEmailScope.ALL): SyncResult {
         val syncStart = System.nanoTime()
-        Log.d(TAG, "[PERF] Starting sync with since=$since")
+        Log.d(TAG, "[PERF] Starting sync with since=$since, scope=${emailScope.label}")
 
         // Ensure sync metadata row exists
         if (syncMetadataDao.getMetadata() == null) {
@@ -54,18 +81,39 @@ class SyncEngine @Inject constructor(
         val token = prefs.getString("device_token", null)
         if (serverUrl.isNullOrBlank() || token.isNullOrBlank()) {
             Log.e(TAG, "Cannot sync: serverUrl=$serverUrl, token=${if (token != null) "present" else "null"}")
-            reportLog("Sync aborted: no server URL or token configured", "error")
+            // Say exactly which credential is missing (never log the values themselves).
+            val urlState = when { serverUrl == null -> "NULL"; serverUrl.isBlank() -> "BLANK"; else -> "present" }
+            val tokenState = when { token == null -> "NULL"; token.isBlank() -> "BLANK"; else -> "present(len=${token.length})" }
+            reportLog("Sync aborted: no server URL or token configured — server_url=$urlState, device_token=$tokenState", "error")
             return SyncResult.Error(0, "Not authenticated")
         }
 
         syncMetadataDao.updateSyncStatus("syncing")
 
         try {
+          // ── Paged pull ────────────────────────────────────────────────────
+          // The server returns at most `pageLimit` chits (and a byte budget) per
+          // page, oldest change first. Each page is stored and released before
+          // the next is requested, so neither side holds the whole corpus.
+          val pageLimit = if (emailScope == SyncEmailScope.EMAIL_ONLY) EMAIL_PAGE_LIMIT else DEFAULT_PAGE_LIMIT
+          var after: Int? = null
+          var page = 0
+          var snapshotVersion = 0
+          var totalChits = 0
+          var totalContacts = 0
+          var totalTagRenames = 0
+          while (true) {
+            page++
             val httpStart = System.nanoTime()
-            Log.d(TAG, "[PERF] Calling GET /api/sync/changes?since=$since")
+            // Email-only pulls skip contacts and settings — the non-email pull covers them.
+            val include = if (emailScope == SyncEmailScope.EMAIL_ONLY) "chits" else "chits,contacts,settings"
+            Log.d(TAG, "[PERF] Page $page: GET /api/sync/changes?since=$since&include=$include&email=${emailScope.query ?: "all"}&limit=$pageLimit&after=${after ?: "-"}")
             val response = apiService.getSyncChanges(
                 since = since,
-                include = "chits,contacts,settings"
+                include = include,
+                email = emailScope.query,
+                limit = pageLimit,
+                after = after
             )
             val httpElapsed = (System.nanoTime() - httpStart) / 1_000_000
             Log.d(TAG, "[PERF] HTTP response received in ${httpElapsed}ms, code=${response.code()}")
@@ -85,7 +133,11 @@ class SyncEngine @Inject constructor(
                 return SyncResult.Error(0, "Empty response body")
             }
 
-            Log.d(TAG, "Sync response: server_version=${body.server_version}, chits=${body.chits?.size ?: 0}, contacts=${body.contacts?.size ?: 0}, settings=${if (body.settings != null) "present" else "null"}")
+            Log.d(TAG, "Sync page $page: server_version=${body.server_version}, chits=${body.chits?.size ?: 0}, contacts=${body.contacts?.size ?: 0}, settings=${if (body.settings != null) "present" else "null"}, has_more=${body.has_more}, next_after=${body.next_after}")
+            if (page == 1) snapshotVersion = body.server_version
+            totalChits += body.chits?.size ?: 0
+            totalContacts += body.contacts?.size ?: 0
+            totalTagRenames += body.tag_renames?.size ?: 0
 
             val now = Instant.now().toString()
 
@@ -182,7 +234,8 @@ class SyncEngine @Inject constructor(
             // missing critical fields (tags, saved_locations), force-fetch from API.
             // This handles the case where settings were updated on the server after
             // the app's initial sync, and the settings sync_version wasn't bumped.
-            if (body.settings == null) {
+            // Settings only arrive on page 1, so only check for missing fields then.
+            if (page == 1 && body.settings == null) {
                 val localSettings = settingsDao.get()
                 if (localSettings != null && (localSettings.tags.isNullOrBlank() || localSettings.tags == "[]" || localSettings.tags == "null" ||
                     localSettings.savedLocations.isNullOrBlank() || localSettings.savedLocations == "[]" || localSettings.savedLocations == "null")) {
@@ -227,15 +280,34 @@ class SyncEngine @Inject constructor(
                 }
             }
 
-            // Update high-water mark
-            syncMetadataDao.updateHighWaterMark(body.server_version, now)
+            // ── Page done: advance the high-water mark, then fetch the next page ──
+            val hasMore = body.has_more == true
+            val nextAfter = body.next_after
+            if (emailScope == SyncEmailScope.ALL) {
+                // Mid-sync: everything up to nextAfter is stored, so a sync that dies
+                // here resumes from there. Never jump past the page-1 snapshot —
+                // contacts/settings were only sent up to that version.
+                val mark = if (hasMore && nextAfter != null) minOf(nextAfter, snapshotVersion) else snapshotVersion
+                syncMetadataDao.updateHighWaterMark(mark, now)
+            } else if (!hasMore) {
+                Log.d(TAG, "Partial sync (${emailScope.label}) — leaving high-water mark unchanged")
+            }
+            if (!hasMore) break
+            if (nextAfter == null || (after != null && nextAfter <= after)) {
+                // Defensive: a cursor that doesn't advance would loop forever.
+                Log.e(TAG, "Sync paging stopped: cursor did not advance (after=$after, next_after=$nextAfter)")
+                reportLog("Sync paging stopped: cursor did not advance (after=$after, next_after=$nextAfter, page=$page)", "error")
+                break
+            }
+            after = nextAfter
+          }
             syncMetadataDao.updateSyncStatus("idle")
 
             val finalDbCount = chitDao.getCount()
             val syncElapsed = (System.nanoTime() - syncStart) / 1_000_000
             val connectionType = if (networkFallbackState.isFallback.value) "fallback (${networkFallbackState.activeLabel.value})" else "primary"
-            Log.d(TAG, "[PERF] Sync complete via $connectionType in ${syncElapsed}ms. New high-water mark: ${body.server_version}, DB chit count: $finalDbCount")
-            reportLog("[PERF] Sync complete via $connectionType: ${syncElapsed}ms total, version=${body.server_version}, chits_received=${body.chits?.size ?: 0}, contacts_received=${body.contacts?.size ?: 0}, tag_renames=${body.tag_renames?.size ?: 0}, db_chit_count=$finalDbCount", "info")
+            Log.d(TAG, "[PERF] Sync complete via $connectionType in ${syncElapsed}ms. pages=$page, snapshot=$snapshotVersion, DB chit count: $finalDbCount")
+            reportLog("[PERF] Sync complete via $connectionType (scope=${emailScope.label}, since=$since): ${syncElapsed}ms total, pages=$page, version=$snapshotVersion, chits_received=$totalChits, contacts_received=$totalContacts, tag_renames=$totalTagRenames, db_chit_count=$finalDbCount", "info")
 
             // ── Fetch user profile via the SAME working apiService that just synced ──
             // This ensures profile_image_url is always populated using the proven sync pipeline.
@@ -280,7 +352,7 @@ class SyncEngine @Inject constructor(
                 Log.w(TAG, "Failed to cache Tailscale URL during sync: ${e.message}")
             }
 
-            return SyncResult.Success(body.server_version)
+            return SyncResult.Success(snapshotVersion)
 
         } catch (e: IOException) {
             Log.e(TAG, "Sync IOException: ${e.message}", e)

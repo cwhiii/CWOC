@@ -108,6 +108,8 @@ class NetworkFallbackState @Inject constructor(
      * Determines the display label for a given URL.
      * Returns "Tailscale" if the URL matches the cached tailscale_server_url, "LAN" otherwise.
      */
+    fun labelForUrl(url: String?): String = determineLabelForUrl(url)
+
     private fun determineLabelForUrl(url: String?): String {
         if (url == null) return "LAN"
         val tailscaleUrl = prefs.getString("tailscale_server_url", null)

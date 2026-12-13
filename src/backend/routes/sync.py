@@ -109,6 +109,139 @@ def _deserialize_contact_for_sync(contact: dict) -> dict:
     return contact
 
 
+# Email chits are identified the same way the app does (EmailViewModel):
+# either an IMAP message id or a compose status (draft/sent/received).
+_EMAIL_CHIT_SQL = "(email_message_id IS NOT NULL OR email_status IS NOT NULL)"
+
+
+def _sync_email_filter_clause(email_mode: Optional[str]) -> str:
+    """Return an SQL fragment (prefixed with AND) for the sync pull email filter.
+
+    Built only from fixed strings — the user value is matched against a
+    whitelist and never interpolated. Unknown values fall back to "all".
+    """
+    mode = (email_mode or "all").strip().lower()
+    if mode == "exclude":
+        return f" AND NOT {_EMAIL_CHIT_SQL}"
+    if mode == "only":
+        return f" AND {_EMAIL_CHIT_SQL}"
+    return ""
+
+
+# ── Sync pull paging ─────────────────────────────────────────────────────
+# Hard cap on chits per page, and a soft budget on body text per page so a
+# page of large emails stays small regardless of the requested limit.
+_SYNC_MAX_PAGE_LIMIT = 1000
+_SYNC_PAGE_BYTE_BUDGET = 4 * 1024 * 1024
+_SYNC_LOAD_BATCH = 400  # ids per SELECT ... IN (...) — under SQLite's 999 variable limit
+_SYNC_SIZE_SQL = (
+    "COALESCE(length(note),0) + COALESCE(length(email_body_text),0) + "
+    "COALESCE(length(email_body_html),0) + COALESCE(length(checklist),0)"
+)
+
+
+def _collect_sync_chit_candidates(cursor, user_id: str, after: int, email_clause: str) -> dict:
+    """Return {chit_id: (sync_version, approx_size)} for every chit the user may sync.
+
+    Covers owned chits, chit-level shares/assignments, and tag-level shares —
+    the same visibility rules as before, but reading only metadata so nothing
+    large is held in memory.
+    """
+    candidates = {}
+
+    cursor.execute(
+        f"SELECT id, sync_version, {_SYNC_SIZE_SQL} FROM chits "
+        "WHERE owner_id = ? AND sync_version > ?" + email_clause,
+        (user_id, after),
+    )
+    for cid, ver, size in cursor.fetchall():
+        candidates[cid] = (ver, size)
+
+    cursor.execute(
+        f"SELECT id, sync_version, {_SYNC_SIZE_SQL} FROM chits "
+        "WHERE owner_id != ? AND sync_version > ? "
+        "AND (stealth = 0 OR stealth IS NULL) "
+        "AND (shares LIKE ? OR assigned_to = ?)" + email_clause,
+        (user_id, after, f"%{user_id}%", user_id),
+    )
+    for cid, ver, size in cursor.fetchall():
+        candidates.setdefault(cid, (ver, size))
+
+    # Tag-level shares: owners who shared one of their tags with this user
+    cursor.execute(
+        "SELECT user_id, shared_tags FROM settings "
+        "WHERE shared_tags IS NOT NULL AND shared_tags LIKE ?",
+        (f"%{user_id}%",),
+    )
+    for owner_id, shared_tags_raw in cursor.fetchall():
+        relevant_tags = set()
+        for tag_entry in (deserialize_json_field(shared_tags_raw) or []):
+            if not isinstance(tag_entry, dict):
+                continue
+            for share in (tag_entry.get("shares") or []):
+                if isinstance(share, dict) and share.get("user_id") == user_id:
+                    relevant_tags.add(tag_entry.get("tag"))
+                    break
+        if not relevant_tags:
+            continue
+        cursor.execute(
+            f"SELECT id, sync_version, {_SYNC_SIZE_SQL}, tags FROM chits "
+            "WHERE owner_id = ? AND sync_version > ? "
+            "AND (stealth = 0 OR stealth IS NULL)" + email_clause,
+            (owner_id, after),
+        )
+        for cid, ver, size, tags_raw in cursor.fetchall():
+            if cid in candidates:
+                continue
+            tag_ids = {t for t in (deserialize_json_field(tags_raw) or [])
+                       if isinstance(t, str) and is_tag_id(t)}
+            if tag_ids & relevant_tags:
+                candidates[cid] = (ver, size)
+
+    return candidates
+
+
+def _select_sync_page(ordered: list, page_limit: int):
+    """Pick the ids for one page from [(id, (version, size)), ...] sorted by version.
+
+    Stops at page_limit chits or the byte budget (always at least one chit).
+    Never splits a group of chits that share a sync_version: the cursor is
+    "version > after", so a split group would lose its remaining members.
+    Returns (page_ids, has_more).
+    """
+    page_ids = []
+    total = 0
+    i = 0
+    while i < len(ordered):
+        cid, (ver, size) = ordered[i]
+        full = len(page_ids) >= page_limit or (page_ids and total + (size or 0) > _SYNC_PAGE_BYTE_BUDGET)
+        if full and ver != ordered[i - 1][1][0]:
+            break
+        page_ids.append(cid)
+        total += size or 0
+        i += 1
+    return page_ids, i < len(ordered)
+
+
+def _load_sync_chits(cursor, chit_ids: list) -> list:
+    """Load and deserialize full chit rows for the given ids, in batches."""
+    result = []
+    for start in range(0, len(chit_ids), _SYNC_LOAD_BATCH):
+        batch = chit_ids[start:start + _SYNC_LOAD_BATCH]
+        placeholders = ",".join("?" * len(batch))
+        cursor.execute(f"SELECT * FROM chits WHERE id IN ({placeholders})", batch)
+        columns = [col[0] for col in cursor.description]
+        id_idx = columns.index("id")
+        rows = {row[id_idx]: dict(zip(columns, row)) for row in cursor.fetchall()}
+        for cid in batch:  # keep version order
+            chit = rows.get(cid)
+            if chit is None:
+                continue
+            _deserialize_chit_for_sync(chit)
+            result.append(chit)
+    return result
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # Sync Pull Endpoint
 # ═══════════════════════════════════════════════════════════════════════════
@@ -118,8 +251,17 @@ def get_sync_changes(
     request: Request,
     since: int = Query(default=0, description="Sync version to pull changes from"),
     include: Optional[str] = Query(default="chits", description="Comma-separated list: chits,contacts,settings"),
+    email: Optional[str] = Query(default="all", description="Email chit filter: all, exclude, or only"),
+    limit: Optional[int] = Query(default=None, description="Max chits per page (paging enabled when set)"),
+    after: Optional[int] = Query(default=None, description="Paging cursor: return chits with sync_version > after"),
 ):
     """Pull all records changed since the given sync version.
+
+    The ``email`` filter splits a full sync into two smaller pulls (email
+    chits carry large bodies and dominate the payload):
+      - ``all``     (default) — every chit
+      - ``exclude`` — skip email chits
+      - ``only``    — return only email chits
 
     Returns chits (owned + shared), contacts, and/or settings that have
     sync_version > since. Includes soft-deleted chits so clients can
@@ -127,10 +269,22 @@ def get_sync_changes(
 
     The server_version field is the current max sync_version (next_version - 1)
     which the client stores as its high-water mark for the next pull.
+
+    Paging (``limit`` set): chits are returned oldest-change-first, at most
+    ``limit`` per page and at most ~_SYNC_PAGE_BYTE_BUDGET of body text, so a
+    full pull can never build the whole corpus in memory (the server has 1 GB).
+    The client keeps ``since`` fixed and passes ``after=next_after`` until
+    ``has_more`` is false. Contacts and settings are sent on the first page
+    only (``after`` absent or equal to ``since``). The device's
+    last_sync_version is recorded only on the final page.
     """
     conn = None
     try:
         user_id = request.state.user_id
+        paging = limit is not None
+        page_limit = max(1, min(int(limit), _SYNC_MAX_PAGE_LIMIT)) if paging else None
+        cursor_after = after if (paging and after is not None) else since
+        first_page = (not paging) or after is None or after == since
 
         # Parse the include parameter
         include_set = set()
@@ -138,6 +292,8 @@ def get_sync_changes(
             include_set = {item.strip().lower() for item in include.split(",")}
         if not include_set:
             include_set = {"chits"}
+
+        email_clause = _sync_email_filter_clause(email)
 
         conn = sqlite3.connect(DB_PATH)
         conn.execute("PRAGMA busy_timeout=5000")
@@ -151,94 +307,33 @@ def get_sync_changes(
         response = {"server_version": server_version}
 
         # ── Chits (owned + shared) ──────────────────────────────────────
+        has_more = False
         if "chits" in include_set:
-            # Owned chits (including soft-deleted) with sync_version > since
-            cursor.execute(
-                """SELECT * FROM chits
-                   WHERE owner_id = ? AND sync_version > ?""",
-                (user_id, since),
-            )
-            columns = [col[0] for col in cursor.description]
-            owned_chits = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            # Phase 1: collect candidate (id, sync_version, size) — no bodies.
+            candidates = _collect_sync_chit_candidates(cursor, user_id, cursor_after, email_clause)
+            ordered = sorted(candidates.items(), key=lambda kv: (kv[1][0], kv[0]))
 
-            # Shared chits: chits not owned by user but shared via
-            # chit-level shares or assignment, with sync_version > since
-            cursor.execute(
-                """SELECT * FROM chits
-                   WHERE owner_id != ?
-                     AND sync_version > ?
-                     AND (stealth = 0 OR stealth IS NULL)
-                     AND (shares LIKE ? OR assigned_to = ?)""",
-                (user_id, since, f"%{user_id}%", user_id),
-            )
-            shared_chits = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            # Phase 2: choose this page (all of them when not paging).
+            if paging:
+                page_ids, has_more = _select_sync_page(ordered, page_limit)
+            else:
+                page_ids = [cid for cid, _ in ordered]
 
-            # Tag-level shared chits: check owner settings for shared_tags
-            cursor.execute(
-                """SELECT user_id, shared_tags FROM settings
-                   WHERE shared_tags IS NOT NULL AND shared_tags LIKE ?""",
-                (f"%{user_id}%",),
-            )
-            tag_shared_chits = []
-            for settings_row in cursor.fetchall():
-                owner_id = settings_row[0]
-                shared_tags_raw = settings_row[1]
-                shared_tags = deserialize_json_field(shared_tags_raw) or []
-
-                # Find tags shared with this user
-                relevant_tags = set()
-                for tag_entry in shared_tags:
-                    if not isinstance(tag_entry, dict):
-                        continue
-                    for share in (tag_entry.get("shares") or []):
-                        if isinstance(share, dict) and share.get("user_id") == user_id:
-                            relevant_tags.add(tag_entry.get("tag"))
-                            break
-
-                if not relevant_tags:
-                    continue
-
-                # Query chits from this owner with sync_version > since
-                cursor.execute(
-                    """SELECT * FROM chits
-                       WHERE owner_id = ?
-                         AND sync_version > ?
-                         AND (stealth = 0 OR stealth IS NULL)""",
-                    (owner_id, since),
-                )
-                for chit_row in cursor.fetchall():
-                    chit = dict(zip(columns, chit_row))
-                    # Check if any of the chit's tag IDs match the shared tag IDs
-                    chit_tags_raw = deserialize_json_field(chit.get("tags"))
-                    if chit_tags_raw:
-                        chit_tag_ids = set()
-                        for t in chit_tags_raw:
-                            if isinstance(t, str) and is_tag_id(t):
-                                chit_tag_ids.add(t)
-                        if chit_tag_ids & relevant_tags:
-                            tag_shared_chits.append(chit)
-
-            # Merge all chits, deduplicating by ID
-            all_chits_map = {}
-            for chit in owned_chits:
-                all_chits_map[chit["id"]] = chit
-            for chit in shared_chits:
-                if chit["id"] not in all_chits_map:
-                    all_chits_map[chit["id"]] = chit
-            for chit in tag_shared_chits:
-                if chit["id"] not in all_chits_map:
-                    all_chits_map[chit["id"]] = chit
-
-            # Deserialize all chits
-            chits_result = []
-            for chit in all_chits_map.values():
-                _deserialize_chit_for_sync(chit)
-                chits_result.append(chit)
-
+            # Phase 3: load full rows only for the selected ids, in batches.
+            chits_result = _load_sync_chits(cursor, page_ids)
             response["chits"] = chits_result
 
+            if paging:
+                last_version = candidates[page_ids[-1]][0] if page_ids else cursor_after
+                response["has_more"] = has_more
+                response["next_after"] = last_version if has_more else None
+                logger.info(
+                    f"Sync pull page: user={user_id} since={since} after={cursor_after} "
+                    f"email={email} -> {len(page_ids)}/{len(ordered)} chits, has_more={has_more}"
+                )
+
         # ── Contacts ────────────────────────────────────────────────────
-        if "contacts" in include_set:
+        if "contacts" in include_set and first_page:
             cursor.execute(
                 """SELECT * FROM contacts
                    WHERE (owner_id = ? OR shared_to_vault = 1)
@@ -255,7 +350,7 @@ def get_sync_changes(
             response["contacts"] = contacts_result
 
         # ── Settings ────────────────────────────────────────────────────
-        if "settings" in include_set:
+        if "settings" in include_set and first_page:
             cursor.execute(
                 """SELECT * FROM settings
                    WHERE user_id = ? AND sync_version > ?""",
@@ -293,7 +388,8 @@ def get_sync_changes(
         # If the request came via a device token (Bearer auth), record the
         # server_version so tombstone retention knows this device is caught up.
         device_id = getattr(request.state, "device_id", None)
-        if device_id:
+        # Only record "caught up" on the final page — tombstone retention relies on it.
+        if device_id and not has_more:
             try:
                 cursor.execute(
                     "UPDATE device_tokens SET last_sync_version = ? WHERE id = ?",

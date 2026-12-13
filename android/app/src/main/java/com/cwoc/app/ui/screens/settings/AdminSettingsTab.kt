@@ -183,39 +183,37 @@ fun AdminSettingsTab(
 
         // Sync controls
         DiagnosticsCard(title = "Sync Controls") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { debugViewModel.syncNow() },
-                    enabled = !uiState.isSyncing,
-                    modifier = Modifier.weight(1f),
-                    colors = CwocButtonDefaults.outsetColors(),
-                    border = CwocButtonDefaults.outsetBorder,
-                    shape = CwocButtonDefaults.outsetShape
-                ) {
-                    if (uiState.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text("Sync Now")
-                    }
-                }
-                OutlinedButton(
-                    onClick = { debugViewModel.fullResync() },
-                    enabled = !uiState.isSyncing,
-                    modifier = Modifier.weight(1f),
-                    colors = CwocButtonDefaults.outsetColors(),
-                    border = CwocButtonDefaults.outsetBorder,
-                    shape = CwocButtonDefaults.outsetShape
-                ) {
-                    Text("Full Resync")
-                }
-            }
+            // Normal sync — incremental
+            SyncOptionButton(
+                label = "Sync Now",
+                description = "Downloads only what changed since the last sync. Fast. " +
+                    "This is what runs automatically in the background.",
+                isSyncing = uiState.isSyncing,
+                primary = true,
+                onClick = { debugViewModel.syncNow() }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            // Full sync without email
+            SyncOptionButton(
+                label = "Full Sync (no email)",
+                description = "Re-downloads every chit, contact, and setting except email. " +
+                    "Use it if something looks missing or out of date. Takes longer than " +
+                    "Sync Now, but much less time than an email sync.",
+                isSyncing = uiState.isSyncing,
+                primary = false,
+                onClick = { debugViewModel.fullSyncNoEmail() }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            // Full email sync
+            SyncOptionButton(
+                label = "Full Email Sync",
+                description = "Re-downloads every email. Use it if emails are missing or " +
+                    "out of date. Can take several minutes; it keeps waiting as long as " +
+                    "the server is still working.",
+                isSyncing = uiState.isSyncing,
+                primary = false,
+                onClick = { debugViewModel.fullEmailSync() }
+            )
             uiState.lastSyncResult?.let { result ->
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -6097,6 +6095,58 @@ fun BackupRestoreFlow(
                 }
             },
             containerColor = CwocDialogDefaults.containerColor
+        )
+    }
+}
+
+/**
+ * One sync option: a full-width button with a plain-language explanation under it.
+ * Shows a spinner on every option while any sync is running (all are disabled then).
+ */
+@Composable
+private fun SyncOptionButton(
+    label: String,
+    description: String,
+    isSyncing: Boolean,
+    primary: Boolean,
+    onClick: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        val content: @Composable () -> Unit = {
+            if (isSyncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                )
+            } else {
+                Text(label)
+            }
+        }
+        if (primary) {
+            Button(
+                onClick = onClick,
+                enabled = !isSyncing,
+                modifier = Modifier.fillMaxWidth(),
+                colors = CwocButtonDefaults.outsetColors(),
+                border = CwocButtonDefaults.outsetBorder,
+                shape = CwocButtonDefaults.outsetShape
+            ) { content() }
+        } else {
+            OutlinedButton(
+                onClick = onClick,
+                enabled = !isSyncing,
+                modifier = Modifier.fillMaxWidth(),
+                colors = CwocButtonDefaults.outsetColors(),
+                border = CwocButtonDefaults.outsetBorder,
+                shape = CwocButtonDefaults.outsetShape
+            ) { content() }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = description,
+            fontSize = 14.sp,
+            color = Color(0xFF1A1208)
         )
     }
 }

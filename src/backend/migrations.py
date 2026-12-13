@@ -458,16 +458,17 @@ def migrate_add_alert_state():
 
 
 def migrate_add_habits_fields():
-    """Add hide_when_instance_done column to chits and habits_success_window column to settings."""
+    """Add habits_success_window column to settings.
+
+    This used to also add chits.hide_when_instance_done, which
+    migrate_habits_overhaul() then removed by rebuilding the whole chits table —
+    on every startup. The column is unused, so it is no longer added and the
+    rebuild no longer runs.
+    """
     conn = None
     try:
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
-        cursor.execute("PRAGMA table_info(chits)")
-        chit_columns = {row[1] for row in cursor.fetchall()}
-        if "hide_when_instance_done" not in chit_columns:
-            cursor.execute("ALTER TABLE chits ADD COLUMN hide_when_instance_done INTEGER DEFAULT 0")
-            logger.info("Added hide_when_instance_done column to chits table")
         cursor.execute("PRAGMA table_info(settings)")
         settings_columns = {row[1] for row in cursor.fetchall()}
         if "habits_success_window" not in settings_columns:
@@ -3468,7 +3469,11 @@ def migrate_add_sync_version():
         unversioned_settings = cursor.fetchone()[0]
 
         if unversioned_chits + unversioned_contacts + unversioned_settings > 0:
-            version = 1
+            # Number new rows AFTER everything already versioned. Starting at 1
+            # (the old behavior) reset sync_state.next_version below the versions
+            # already in use, which made every client sync re-pull the whole
+            # corpus and could crash the server (out of memory).
+            version = _current_max_sync_version(cursor) + 1
 
             # Chits — ordered by modified_datetime (NULLs last)
             cursor.execute("""
@@ -3515,7 +3520,7 @@ def migrate_add_sync_version():
                 (version,)
             )
             logger.info(f"Backfilled {unversioned_chits} chits, {unversioned_contacts} contacts, "
-                        f"{unversioned_settings} settings with sync_version 1–{version - 1}; "
+                        f"{unversioned_settings} settings with sync_versions ending at {version - 1}; "
                         f"next_version set to {version}")
 
         conn.commit()
@@ -4992,3 +4997,98 @@ def migrate_add_settings_modified_datetime():
     finally:
         if conn:
             conn.close()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Sync version counter — helpers and self-repair
+# ═══════════════════════════════════════════════════════════════════════════
+def _current_max_sync_version(cursor) -> int:
+    """Highest sync_version in use across chits, contacts, settings, and the counter."""
+    highest = 0
+    for table in ("chits", "contacts", "settings"):
+        try:
+            cursor.execute(f"SELECT COALESCE(MAX(sync_version), 0) FROM {table}")
+            highest = max(highest, cursor.fetchone()[0] or 0)
+        except sqlite3.OperationalError:
+            pass  # table/column not present yet on a brand-new database
+    try:
+        cursor.execute("SELECT next_version FROM sync_state WHERE id = 1")
+        row = cursor.fetchone()
+        if row and row[0]:
+            highest = max(highest, row[0] - 1)
+    except sqlite3.OperationalError:
+        pass
+    return highest
+
+
+def migrate_add_sync_version_triggers():
+    """Assign a sync_version to any chit/contact/settings row inserted without one.
+
+    About 19 insert paths (ICS/Keep/Tasks/JSON imports, vCard/CSV contact import,
+    Home Assistant, the rules engine, settings creation) don't set sync_version,
+    so those rows got the column default 0. Mobile sync only pulls rows newer
+    than its high-water mark, so they never reached devices until the next
+    restart's backfill. One trigger per table fixes every current and future
+    insert path in one place instead of editing each statement.
+
+    The trigger bumps sync_state the same way db.get_next_sync_version() does.
+    Inserts that already set a version are untouched. CREATE TRIGGER IF NOT
+    EXISTS keeps this idempotent and restores the trigger if a table rebuild
+    ever drops it.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        for table in ("chits", "contacts", "settings"):
+            cursor.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS trg_{table}_assign_sync_version
+                AFTER INSERT ON {table}
+                WHEN NEW.sync_version IS NULL OR NEW.sync_version = 0
+                BEGIN
+                    UPDATE sync_state SET next_version = next_version + 1 WHERE id = 1;
+                    UPDATE {table}
+                       SET sync_version = (SELECT next_version - 1 FROM sync_state WHERE id = 1)
+                     WHERE rowid = NEW.rowid;
+                END
+            """)
+        conn.commit()
+        logger.info("sync_version auto-assign triggers ready (chits, contacts, settings)")
+    except Exception as e:
+        logger.error(f"Error in migrate_add_sync_version_triggers: {str(e)}")
+    finally:
+        conn.close()
+
+
+def migrate_repair_sync_state():
+    """Ensure sync_state.next_version is above every sync_version in use.
+
+    Self-healing guard: if the counter is ever behind the data (it was reset by
+    an old backfill bug), new writes would get versions below what clients have
+    already seen, so incremental syncs would miss changes or re-pull everything.
+    Runs last at startup; only writes when a repair is needed.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT next_version FROM sync_state WHERE id = 1")
+        row = cursor.fetchone()
+        if not row:
+            return
+        current_next = row[0]
+        data_max = 0
+        for table in ("chits", "contacts", "settings"):
+            cursor.execute(f"SELECT COALESCE(MAX(sync_version), 0) FROM {table}")
+            data_max = max(data_max, cursor.fetchone()[0] or 0)
+        if current_next <= data_max:
+            cursor.execute("UPDATE sync_state SET next_version = ? WHERE id = 1", (data_max + 1,))
+            conn.commit()
+            logger.warning(
+                f"sync_state.next_version was {current_next} but data reaches {data_max} — "
+                f"repaired to {data_max + 1}"
+            )
+        else:
+            logger.info(f"sync_state OK (next_version={current_next}, data max={data_max})")
+    except Exception as e:
+        logger.error(f"Error in migrate_repair_sync_state: {str(e)}")
+    finally:
+        conn.close()

@@ -543,6 +543,40 @@ fun ChitEditorScreen(
                             externalFocusRequester = notesFocusRequester,
                             modifier = Modifier.fillMaxSize()
                         )
+                    } else if (zoneState.currentZone.id == "emailSection") {
+                        // Email zone is rendered directly in the Box (not inside the scrollable
+                        // Column): it has its own scrolling header/body and a pinned toolbar that
+                        // need bounded height. Inside verticalScroll they receive infinite
+                        // constraints and crash with "Vertically scrollable component was measured
+                        // with an infinity maximum height".
+                        if (formState.emailStatus == "draft" || formState.emailStatus == "received" || formState.emailStatus == "sent") {
+                            val prefs = context.getSharedPreferences("cwoc_prefs", Context.MODE_PRIVATE)
+                            val emailAccountsJson = prefs.getString("email_accounts", null)
+                            val emailAccounts = remember(emailAccountsJson) {
+                                try {
+                                    if (!emailAccountsJson.isNullOrBlank()) {
+                                        com.google.gson.Gson().fromJson<List<String>>(
+                                            emailAccountsJson,
+                                            object : com.google.gson.reflect.TypeToken<List<String>>() {}.type
+                                        )
+                                    } else emptyList()
+                                } catch (_: Exception) { emptyList() }
+                            }
+                            com.cwoc.app.ui.screens.editor.zones.EmailComposeZone(
+                                formState = formState,
+                                emailAccounts = emailAccounts,
+                                contactNames = contactNames,
+                                onFormUpdate = { viewModel.updateForm(it) },
+                                onSend = { viewModel.sendEmail() },
+                                onSendLater = { },
+                                onSendAndArchive = { viewModel.sendEmail() },
+                                onDiscard = { viewModel.discardEmailDraft() },
+                                onReply = { },
+                                onForward = { },
+                                onArchive = { },
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+                            )
+                        }
                     } else {
                     Column(
                         modifier = Modifier
@@ -1054,36 +1088,6 @@ fun ChitEditorScreen(
                                         if (callback != null) viewModel.registerOnDiscardCallback(callback)
                                     }
                                 )
-                            }
-
-                            "emailSection" -> {
-                                if (formState.emailStatus == "draft" || formState.emailStatus == "received" || formState.emailStatus == "sent") {
-                                    val prefs = context.getSharedPreferences("cwoc_prefs", Context.MODE_PRIVATE)
-                                    val emailAccountsJson = prefs.getString("email_accounts", null)
-                                    val emailAccounts = remember(emailAccountsJson) {
-                                        try {
-                                            if (!emailAccountsJson.isNullOrBlank()) {
-                                                com.google.gson.Gson().fromJson<List<String>>(
-                                                    emailAccountsJson,
-                                                    object : com.google.gson.reflect.TypeToken<List<String>>() {}.type
-                                                )
-                                            } else emptyList()
-                                        } catch (_: Exception) { emptyList() }
-                                    }
-                                    com.cwoc.app.ui.screens.editor.zones.EmailComposeZone(
-                                        formState = formState,
-                                        emailAccounts = emailAccounts,
-                                        contactNames = contactNames,
-                                        onFormUpdate = { viewModel.updateForm(it) },
-                                        onSend = { viewModel.sendEmail() },
-                                        onSendLater = { },
-                                        onSendAndArchive = { viewModel.sendEmail() },
-                                        onDiscard = { viewModel.discardEmailDraft() },
-                                        onReply = { },
-                                        onForward = { },
-                                        onArchive = { }
-                                    )
-                                }
                             }
 
                             "habitLogSection" -> {

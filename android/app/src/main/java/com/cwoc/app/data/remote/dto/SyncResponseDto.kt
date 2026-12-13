@@ -10,7 +10,11 @@ data class SyncResponseDto(
     val chits: List<ChitDto>?,
     val contacts: List<ContactDto>?,
     val settings: SettingsDto?,
-    val tag_renames: List<TagRenameDto>?
+    val tag_renames: List<TagRenameDto>?,
+    /** Paging: true when more chit pages remain (only set when the request had `limit`). */
+    val has_more: Boolean? = null,
+    /** Paging cursor for the next page — pass as `after` (null on the last page). */
+    val next_after: Int? = null
 )
 
 /**

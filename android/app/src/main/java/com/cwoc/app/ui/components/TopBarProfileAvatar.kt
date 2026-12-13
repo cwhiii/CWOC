@@ -1,5 +1,6 @@
 package com.cwoc.app.ui.components
 
+import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -202,19 +203,7 @@ fun TopBarProfileAvatar(
                 text = { Text("🔄 Switch User") },
                 onClick = {
                     expanded = false
-                    // Stop the sync foreground service before clearing credentials
-                    SyncForegroundService.stop(context)
-                    // Clear token and restart to login
-                    securePrefs?.edit()
-                        ?.remove("device_token")
-                        ?.remove("user_display_name")
-                        ?.remove("user_username")
-                        ?.remove("user_id")
-                        ?.remove("user_profile_image_url")
-                        ?.apply()
-                    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                    intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
+                    logoutAndRestartToLogin(context, securePrefs)
                 }
             )
 
@@ -237,18 +226,7 @@ fun TopBarProfileAvatar(
                 text = { Text("🚪 Logout") },
                 onClick = {
                     expanded = false
-                    // Stop the sync foreground service before clearing credentials
-                    SyncForegroundService.stop(context)
-                    securePrefs?.edit()
-                        ?.remove("device_token")
-                        ?.remove("user_display_name")
-                        ?.remove("user_username")
-                        ?.remove("user_id")
-                        ?.remove("user_profile_image_url")
-                        ?.apply()
-                    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
-                    intent?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
+                    logoutAndRestartToLogin(context, securePrefs)
                 }
             )
 
@@ -301,4 +279,38 @@ private fun AvatarInitialsCircle(displayName: String?) {
             )
         }
     }
+}
+
+/**
+ * Clears the stored credentials and relaunches the app into a brand-new task so the
+ * login screen appears.
+ *
+ * MainActivity is singleTop and already on screen, so the previous approach
+ * (FLAG_ACTIVITY_CLEAR_TOP alone) only delivered onNewIntent() to the existing
+ * instance and the UI never changed — logout appeared to do nothing.
+ * FLAG_ACTIVITY_CLEAR_TASK destroys the existing instance so onCreate() re-evaluates
+ * authentication and starts on the login screen.
+ *
+ * Uses commit() (not apply()) so the cleared token is on disk before the process
+ * relaunches the activity.
+ */
+private fun logoutAndRestartToLogin(context: Context, securePrefs: android.content.SharedPreferences?) {
+    android.util.Log.d("CWOC_AUTH", "Logout requested from profile avatar menu; prefsAvailable=${securePrefs != null}")
+    // Stop the sync foreground service before clearing credentials
+    SyncForegroundService.stop(context)
+    val committed = securePrefs?.edit()
+        ?.remove("device_token")
+        ?.remove("user_display_name")
+        ?.remove("user_username")
+        ?.remove("user_id")
+        ?.remove("user_profile_image_url")
+        ?.commit()
+    android.util.Log.d("CWOC_AUTH", "Logout: credentials cleared, commit=$committed")
+    val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+    if (intent == null) {
+        android.util.Log.e("CWOC_AUTH", "Logout: no launch intent for package ${context.packageName}")
+        return
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
 }

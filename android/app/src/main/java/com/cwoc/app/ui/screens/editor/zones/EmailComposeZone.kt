@@ -157,7 +157,7 @@ fun EmailComposeZone(
     ) {
         // Three-section layout following Notes zone pattern
         // Use BoxWithConstraints to calculate 40% height cap for address header
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
             val maxHeaderHeight = maxHeight * 0.4f
 
             // ── Hoisted email body TextFieldValue state ──
