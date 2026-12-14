@@ -142,6 +142,16 @@ interface CwocApiService {
      * Fetch sync changes from the server since a given version.
      * Returns chits, contacts, and settings that have changed.
      */
+    /** Save an alert dismiss/snooze; the server broadcasts it to every device. */
+    @POST("/api/alert-state")
+    suspend fun setAlertState(
+        @Body body: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<Unit>
+
+    /** Current dismissed/snoozed alert states (rows: alert_key, state, until_ts, updated_at). */
+    @GET("/api/alert-state")
+    suspend fun getAlertStates(): Response<List<Map<String, @JvmSuppressWildcards Any?>>>
+
     @GET("/api/sync/changes")
     suspend fun getSyncChanges(
         @Query("since") since: Int,

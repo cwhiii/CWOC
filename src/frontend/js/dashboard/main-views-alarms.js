@@ -553,7 +553,7 @@ function _buildSaAlarmCard(card, id, data) {
         if (_snoozeRegistry[snoozeKey]) {
           delete _snoozeRegistry[snoozeKey];
           if (window._sharedSnoozeRegistry) delete window._sharedSnoozeRegistry[snoozeKey];
-          _persistDismiss(snoozeKey);
+          _sharedPersistDismiss(snoozeKey);
           syncSend('alert_dismissed', { snoozeKey: snoozeKey });
         }
       }
@@ -562,17 +562,17 @@ function _buildSaAlarmCard(card, id, data) {
     onDelete: function() { _deleteIndependentAlert(id); },
     snoozeKey: snoozeKey,
     snoozeRegistry: _snoozeRegistry,
-    getSnoozeMs: _getSnoozeMs,
+    getSnoozeMs: _sharedGetSnoozeMs,
     onSnoozeRestart: function(newEnd) {
       _snoozeRegistry[snoozeKey] = newEnd;
       if (window._sharedSnoozeRegistry) window._sharedSnoozeRegistry[snoozeKey] = newEnd;
-      _persistSnooze(snoozeKey, newEnd);
+      _sharedPersistSnooze(snoozeKey, newEnd);
       syncSend('alert_snoozed', { snoozeKey: snoozeKey, snoozeUntil: newEnd });
     },
     onSnoozeDismiss: function() {
       delete _snoozeRegistry[snoozeKey];
       if (window._sharedSnoozeRegistry) delete window._sharedSnoozeRegistry[snoozeKey];
-      _persistDismiss(snoozeKey);
+      _sharedPersistDismiss(snoozeKey);
       syncSend('alert_dismissed', { snoozeKey: snoozeKey });
     }
   });
@@ -712,9 +712,9 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
-          _globalPlayTimer();
+          _sharedPlayTimer();
           barFill.style.width = '100%'; barFill.style.background = ''; barText.textContent = '✓ DONE';
-          _showTimerDoneModal(data.name, function() { _globalStopTimer(); });
+          _showTimerDoneModal(data.name, function() { _sharedStopTimer(); });
           if (data.loop) { setTimeout(function() { rt.remaining = data.totalSeconds || 0; startStopBtn.click(); }, 1500); }
           else { setTimeout(function() { _showInputMode(); }, 2500); }
         }
@@ -771,11 +771,11 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
-          _globalPlayTimer();
+          _sharedPlayTimer();
           barFill.style.width = '100%';
           barFill.style.background = '';
           barText.textContent = '✓ DONE';
-          _showTimerDoneModal(data.name, () => { _globalStopTimer(); });
+          _showTimerDoneModal(data.name, () => { _sharedStopTimer(); });
           syncSend('timer_fired', { timerName: data.name, alertId: id });
           if (data.loop) {
             setTimeout(() => {

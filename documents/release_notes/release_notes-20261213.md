@@ -1,4 +1,17 @@
 # Release Notes — 2026-12-13
+## cwoc_server-20261213_2137
+Removed the duplicated web alarm code: `shared-alarms.js` is now the only alarm system (the copy in `shared.js` and the unused one in `main-alerts.js` are gone). The "delete chit after dismissal" alarm option and the "delete past alarm chits" chit option, which only existed in the unused copy, now work. Creating, editing, or deleting an independent alert now broadcasts `standalone_alerts_changed` so the Android app picks it up right away.
+## cwoc_app-20261213_2137
+The app now rings independent alarms. They are scheduled from the local independent alerts list and rescheduled whenever it changes, after each ring, and after a reboot; changes made on web arrive over the live connection. Dismiss and snooze stay in step with web, a snooze survives list refreshes, and tapping the notification opens the Alarms tab. Chit and independent alarms share one next-ring calculation.
+
+## cwoc_server-20261213_2119
+Dismissing or snoozing an alarm now stops it in every tab and on every device. The server broadcasts each saved dismiss/snooze to all connected devices (before, only the dismissing tab's own connection told others, so a dismissal made while it was reconnecting reached nobody). On web, remote dismissals now stop both alarm players (the dashboard's player was never stopped, so dashboard alarms kept ringing), the dashboard's alarm popup can now be found and closed by other tabs, and the 30-second refresh closes any alarm that was dismissed elsewhere after it appeared, so missed messages catch up.
+
+## cwoc_app-20261213_2119
+The app now takes part in alarm dismiss/snooze sync. Dismissing or snoozing an alarm notification on the phone tells the server, which stops it on web; dismissals and snoozes from web stop the phone's alarm notification and sound; and after reconnecting the app clears any alarm notification that was dismissed elsewhere while it was offline.
+
+## cwoc_app-20261213_2109
+Fixed the app switching views when the phone is rotated. Rotation rebuilds the screen, and the "already opened the landing view" flag and the selected tab were kept with a plain `remember`, so they reset and the app jumped back to the landing view each time. Both now survive rotation (`rememberSaveable`). A widget or notification "open this screen" request is also only acted on at a fresh launch, so rotating afterwards no longer re-opens that screen.
 
 ## cwoc_server-20261213_2055
 Independent alerts can be ordered by Manual or Time from the sidebar Order dropdown (the only two options in that view). Time puts alarms in order from earliest to latest in the day, ignoring repeat days, and timers from shortest to longest; stopwatches keep their manual order. Manual drag orders are now saved to your account instead of per browser (the old browser order is copied up once), so they match on desktop, mobile, and the app.

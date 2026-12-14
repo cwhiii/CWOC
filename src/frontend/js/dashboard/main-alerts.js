@@ -1,133 +1,42 @@
 /**
- * main-alerts.js — Global alert system for the dashboard.
+ * main-alerts.js — Dashboard-specific alert pieces.
+ *
+ * Alarm checking, alarm/timer sounds, the bold alert modal, browser
+ * notifications, and dismiss/snooze persistence all live in
+ * shared/shared-alarms.js (one implementation, used on every page).
  *
  * Contains:
- *   - Alarm checking (_globalCheckAlarms)
- *   - Notification checking (_globalCheckNotifications)
- *   - Alert system startup (_startGlobalAlertSystem)
- *   - Alert modal display (_showAlertModal, _dismissAlertModal, _showTimerDoneModal)
- *   - Browser notifications (_sendBrowserNotification)
- *   - Audio playback (_globalPlayAlarm, _globalStopAlarm, _globalPlayTimer, _globalStopTimer)
- *   - Toast notifications (_showGlobalToast)
- *   - Alert state persistence (_loadAlertStates, _persistDismiss, _persistSnooze)
- *   - Snooze helpers (_getSnoozeMs)
+ *   - Notification checker (_globalCheckNotifications, weather + habit cycle targets)
+ *   - Compact notification toast (_showGlobalToast)
+ *   - Timer-done modal wrapper (_showTimerDoneModal → _sharedShowAlertModal)
+ *   - Dashboard startup + WebSocket listeners for independent alerts (_startGlobalAlertSystem)
  *
- * Depends on globals from main.js: chits, _chitOptions, _snoozeRegistry
- * Depends on shared.js: cwocPlayAudio, syncOn, syncSend, getCachedSettings
- * Depends on main-views.js: _independentAlerts, _alarmsViewMode, _saTimerRuntime,
- *   _fetchIndependentAlerts, displayChits, fetchChits
+ * Depends on shared-alarms.js: _sharedShowAlertModal, _sharedBrowserNotif,
+ *   _sharedFmtTime, _sharedLoadAlertStates, _sharedGetSnoozeMs.
+ * Depends on main-views.js / main-views-alarms.js: _independentAlerts, _alarmsViewMode,
+ *   _saTimerRuntime, _fetchIndependentAlerts, displayChits, fetchChits
  */
 
 /* ── Global Alert System state ───────────────────────────────────────────── */
 
-const _globalTriggeredAlarms = new Set();
 const _globalFiredNotifications = new Set();
-let _globalAlarmInterval = null;
 let _globalNotifInterval = null;
-let _globalAlarmAudio = null;
-let _globalTimerAudio = null;
 let _globalTimeFormat = "24hour";
-let _globalAlarmTimeout = null;
-async function _loadAlertStates() {
-  if (!cwocIsServerReachable()) return;
-  try {
-    const resp = await fetch('/api/alert-state');
-    if (!resp.ok) return;
-    cwocNetSuccess();
-    const states = await resp.json();
-    states.forEach(s => {
-      if (s.state === 'dismissed') {
-        _globalTriggeredAlarms.add(s.alert_key);
-      } else if (s.state === 'snoozed' && s.until_ts) {
-        _snoozeRegistry[s.alert_key] = new Date(s.until_ts).getTime();
-      }
-    });
-  } catch (e) {
-    cwocNetFail();
-    if (e.message && e.message.indexOf('NetworkError') === -1) {
-      console.error('Failed to load alert states:', e);
-    }
-  }
-}
 
-// Persist dismiss state to backend
-function _persistDismiss(alertKey) {
-  _globalTriggeredAlarms.add(alertKey);
-  fetch('/api/alert-state', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ alert_key: alertKey, state: 'dismissed' }),
-  }).catch(e => console.error('Failed to persist dismiss:', e));
-}
 
-// Persist snooze state to backend
-function _persistSnooze(snoozeKey, untilTs) {
-  _snoozeRegistry[snoozeKey] = untilTs;
-  fetch('/api/alert-state', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ alert_key: snoozeKey, state: 'snoozed', until_ts: new Date(untilTs).toISOString() }),
-  }).catch(e => console.error('Failed to persist snooze:', e));
-}
 
-function _globalFmtTime(time24) {
-  if (!time24) return "";
-  if (_globalTimeFormat === "12hour" || _globalTimeFormat === "12houranalog") {
-    const [h, m] = time24.split(":").map(Number);
-    const ampm = h >= 12 ? "PM" : "AM";
-    return `${h % 12 || 12}:${String(m).padStart(2,"0")} ${ampm}`;
-  }
-  return time24;
-}
 
-function _globalPlayAlarm() {
-  if (!_globalAlarmAudio) {
-    _globalAlarmAudio = new Audio("/static/sounds/alarm.mp3");
-  }
-  _globalAlarmAudio.loop = true;
-  cwocPlayAudio(_globalAlarmAudio, { loop: true });
-  // Auto-stop after 5 minutes
-  if (_globalAlarmTimeout) clearTimeout(_globalAlarmTimeout);
-  _globalAlarmTimeout = setTimeout(() => _globalStopAlarm(), 5 * 60 * 1000);
-}
 
-function _globalStopAlarm() {
-  if (_globalAlarmAudio) cwocStopAudio(_globalAlarmAudio);
-  if (_globalAlarmTimeout) { clearTimeout(_globalAlarmTimeout); _globalAlarmTimeout = null; }
-  if ('vibrate' in navigator) { try { navigator.vibrate(0); } catch (e) {} }
-}
 
-function _globalPlayTimer() {
-  if (!_globalTimerAudio) _globalTimerAudio = new Audio("/static/sounds/timer.mp3");
-  _globalTimerAudio.loop = true;
-  cwocPlayAudio(_globalTimerAudio, { loop: true });
-}
 
-function _globalStopTimer() {
-  if (_globalTimerAudio) { cwocStopAudio(_globalTimerAudio); _globalTimerAudio.loop = false; }
-}
 
-function _globalDayAbbr(date) {
-  return ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][date.getDay()];
-}
 
 /**
  * Show a persistent toast notification with chit title and Open button.
  * Clicking Open navigates to the chit editor.
  */
 function _showGlobalToast(emoji, label, chitTitle, chitId, onDismiss) {
-  // Delegate to the bold alert modal for alarms
-  if (emoji === "🔔") {
-    return _showAlertModal({
-      icon: "🔔",
-      title: chitTitle || "Alarm",
-      subtitle: label,
-      chitId: chitId,
-      onDismiss: onDismiss,
-      showSnooze: true,
-    });
-  }
-  // Notifications still use a compact toast
+  // Notifications use a compact toast (alarms use _sharedShowAlertModal)
   const toast = document.createElement("div");
   toast.style.cssText = "position:fixed;top:16px;right:16px;z-index:99999;background:#fff5e6;border:2px solid #8b5a2b;border-radius:8px;padding:0.75em 1em;box-shadow:0 4px 20px rgba(0,0,0,0.35);min-width:240px;max-width:320px;font-family:Lora, Georgia, serif;display:flex;flex-direction:column;gap:0.4em;";
   const titleRow = document.createElement("div");
@@ -156,411 +65,22 @@ function _showGlobalToast(emoji, label, chitTitle, chitId, onDismiss) {
   return toast;
 }
 
-// ── Bold full-screen alert modal for alarms & timers ─────────────────────────
-function _showAlertModal(opts) {
-  // opts: { icon, title, subtitle, chitId, onDismiss, showSnooze, snoozeKey, triggerKey }
 
-  // Lock body scroll
-  document.body.style.overflow = 'hidden';
-  document.body.style.touchAction = 'none';
-
-  const overlay = document.createElement("div");
-  overlay.className = "cwoc-alert-overlay";
-
-  // Block all scroll/touch events on the overlay
-  overlay.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
-  overlay.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
-  // Block clicks on the backdrop (only buttons should work)
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) e.stopPropagation();
-  });
-
-  const modal = document.createElement("div");
-  modal.className = "cwoc-alert-modal";
-
-  // Pulsing progress bar at top
-  const bar = document.createElement("div");
-  bar.className = "cwoc-alert-bar";
-  const barFill = document.createElement("div");
-  barFill.className = "cwoc-alert-bar-fill";
-  bar.appendChild(barFill);
-  modal.appendChild(bar);
-
-  // Icon
-  const iconEl = document.createElement("div");
-  iconEl.className = "cwoc-alert-icon";
-  iconEl.textContent = opts.icon || "🔔";
-  modal.appendChild(iconEl);
-
-  // Title
-  const titleEl = document.createElement("div");
-  titleEl.className = "cwoc-alert-title";
-  titleEl.textContent = opts.title || "Alert";
-  modal.appendChild(titleEl);
-
-  // Subtitle
-  if (opts.subtitle) {
-    const subEl = document.createElement("div");
-    subEl.className = "cwoc-alert-subtitle";
-    subEl.textContent = opts.subtitle;
-    modal.appendChild(subEl);
-  }
-
-  // Buttons
-  const btnRow = document.createElement("div");
-  btnRow.className = "cwoc-alert-buttons";
-
-  if (opts.chitId) {
-    const openBtn = document.createElement("button");
-    openBtn.className = "cwoc-alert-btn";
-    openBtn.textContent = "📝 Open Chit";
-    openBtn.onclick = () => {
-      _dismissAlertModal(overlay, opts.onDismiss);
-      window.location.href = `/editor?id=${opts.chitId}`;
-    };
-    btnRow.appendChild(openBtn);
-  }
-
-  const dismissBtn = document.createElement("button");
-  dismissBtn.className = "cwoc-alert-btn cwoc-alert-btn-primary";
-  dismissBtn.textContent = "✕ Dismiss";
-  dismissBtn.onclick = () => {
-    // Stop ALL sounds immediately
-    _globalStopAlarm();
-    if (typeof _globalStopTimer === 'function') _globalStopTimer();
-    if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
-    if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
-    _dismissAlertModal(overlay, opts.onDismiss);
-    // Persist dismiss and sync
-    if (opts.triggerKey) _persistDismiss(opts.triggerKey);
-    if (opts.snoozeKey) _persistDismiss(opts.snoozeKey);
-    syncSend('alert_dismissed', { snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey });
-    if (typeof cwocTabSyncAlertDismissed === 'function') cwocTabSyncAlertDismissed({ snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey });
-  };
-  btnRow.appendChild(dismissBtn);
-
-  if (opts.showSnooze) {
-    const snoozeRow = document.createElement("div");
-    snoozeRow.className = "cwoc-alert-snooze-row";
-
-    const snoozeIcon = document.createElement("i");
-    snoozeIcon.className = "fa-solid fa-clock-rotate-left";
-    snoozeIcon.title = "Snooze";
-    snoozeRow.appendChild(snoozeIcon);
-
-    [{mins: 60, label: 'H', title: '1 hour'}, {mins: 1440, label: 'D', title: '1 day'}, {mins: 10080, label: 'W', title: '1 week'}, {mins: 20160, label: 'F', title: '1 fortnight'}, {mins: 43200, label: 'M', title: '1 month'}].forEach(function(opt) {
-      const circleBtn = document.createElement("button");
-      circleBtn.className = "cwoc-alert-snooze-circle";
-      circleBtn.textContent = opt.label;
-      circleBtn.title = opt.title;
-      circleBtn.onclick = () => {
-        _globalStopAlarm();
-        if (typeof _globalStopTimer === 'function') _globalStopTimer();
-        if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
-        if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
-        _dismissAlertModal(overlay, opts.onDismiss);
-        if (opts.snoozeKey) {
-          const snoozeMs = opt.mins * 60 * 1000;
-          const untilTs = Date.now() + snoozeMs;
-          _persistSnooze(opts.snoozeKey, untilTs);
-          if (opts.triggerKey) _globalTriggeredAlarms.delete(opts.triggerKey);
-          syncSend('alert_snoozed', { snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey, snoozeUntil: untilTs });
-          if (typeof cwocTabSyncAlertSnoozed === 'function') cwocTabSyncAlertSnoozed({ snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey, snoozeUntil: untilTs });
-        }
-        // Show undo toast
-        if (typeof _showSnoozeUndoToast === 'function') {
-          _showSnoozeUndoToast(opts.chitId || null, opts.title || 'Alert', opt.mins, function() {
-            // Undo: clear the snooze
-            if (opts.snoozeKey) _persistDismiss(opts.snoozeKey);
-            if (opts.triggerKey) _globalTriggeredAlarms.delete(opts.triggerKey);
-            if (currentTab === 'Alarms' && _alarmsViewMode === 'independent') {
-              setTimeout(function() { displayChits(); }, 200);
-            }
-          });
-        }
-        // Re-render to show snooze countdown bar
-        if (currentTab === 'Alarms' && _alarmsViewMode === 'independent') {
-          setTimeout(function() { displayChits(); }, 400);
-        }
-      };
-      snoozeRow.appendChild(circleBtn);
-    });
-
-    btnRow.appendChild(snoozeRow);
-  }
-
-  modal.appendChild(btnRow);
-  overlay.appendChild(modal);
-  overlay._alertSnoozeKey = opts.snoozeKey || null;
-  overlay._alertTriggerKey = opts.triggerKey || null;
-  overlay._alertOnDismiss = opts.onDismiss || null;
-  document.body.appendChild(overlay);
-
-  // Force reflow then add active class for animation
-  void overlay.offsetWidth;
-  overlay.classList.add("active");
-
-  // Block keyboard shortcuts but allow ESC to dismiss and Tab for accessibility
-  function _blockKeys(e) {
-    if (e.key === 'Tab') return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      _globalStopAlarm();
-      if (typeof _globalStopTimer === 'function') _globalStopTimer();
-      if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
-      if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
-      _dismissAlertModal(overlay, opts.onDismiss);
-      if (opts.triggerKey) _persistDismiss(opts.triggerKey);
-      if (opts.snoozeKey) _persistDismiss(opts.snoozeKey);
-      syncSend('alert_dismissed', { snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey });
-      if (typeof cwocTabSyncAlertDismissed === 'function') cwocTabSyncAlertDismissed({ snoozeKey: opts.snoozeKey, triggerKey: opts.triggerKey });
-      return;
-    }
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }
-  document.addEventListener('keydown', _blockKeys, true);
-  overlay._blockKeys = _blockKeys;
-
-  // Try to play audio on first button interaction (unlocks audio on desktop)
-  modal.addEventListener('click', function() {
-    if (_globalAlarmAudio && _globalAlarmAudio.paused && _globalAlarmAudio.loop) {
-      _globalAlarmAudio.play().catch(function() {});
-    }
-    if (_globalTimerAudio && _globalTimerAudio.paused && _globalTimerAudio.loop) {
-      _globalTimerAudio.play().catch(function() {});
-    }
-  }, { once: true });
-
-  return overlay;
-}
-
-function _dismissAlertModal(overlay, onDismiss) {
-  overlay.classList.remove("active");
-  // Remove keyboard blocker
-  if (overlay._blockKeys) {
-    document.removeEventListener('keydown', overlay._blockKeys, true);
-  }
-  // Unlock body scroll (only if no other alert modals are open)
-  setTimeout(() => {
-    if (overlay.parentNode) overlay.remove();
-    if (!document.querySelector('.cwoc-alert-overlay')) {
-      document.body.style.overflow = '';
-      document.body.style.touchAction = '';
-    }
-  }, 300);
-  if (onDismiss) onDismiss();
-}
 
 function _showTimerDoneModal(timerName, onDismiss) {
-  return _showAlertModal({
-    icon: "⏱️",
+  return _sharedShowAlertModal({
+    icon: "⏱",
     title: timerName || "Timer",
     subtitle: "Time's up!",
-    onDismiss: function() {
+    showSnooze: false,
+    onUserDismiss: function() {
       if (onDismiss) onDismiss();
       syncSend('timer_dismissed', { timerName: timerName });
     },
-    showSnooze: false,
   });
 }
 
-function _sendBrowserNotification(title, body, chitId, playSound) {
-  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  var targetUrl = chitId
-    ? '/frontend/html/editor.html?id=' + chitId
-    : '/?tab=Alarms&view=independent';
-  var opts = {
-    body: body,
-    icon: "/static/images/cwod_logo-favicon.png",
-    tag: 'cwoc-alert-' + (chitId || 'independent'),
-    renotify: true,
-    requireInteraction: true,
-    silent: true,
-    data: { url: targetUrl }
-  };
-  // Vibrate pattern for Android/mobile (200ms on, 100ms off, 200ms on)
-  if ('vibrate' in navigator) {
-    opts.vibrate = [200, 100, 200, 100, 300];
-  }
-  try {
-    var n = new Notification(title, opts);
-    n.onclick = function() {
-      window.focus();
-      window.location.href = targetUrl;
-    };
-  } catch (e) {
-    // Fallback for environments where Notification constructor fails (some Android browsers)
-    if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
-      navigator.serviceWorker.ready.then(function(reg) {
-        reg.showNotification(title, opts).catch(function() {});
-      });
-    }
-  }
-}
 
-function _globalCheckAlarms() {
-  const now = new Date();
-  const hh = String(now.getHours()).padStart(2,"0");
-  const mm = String(now.getMinutes()).padStart(2,"0");
-  const currentTime = `${hh}:${mm}`;
-  const currentDay = _globalDayAbbr(now);
-  const dateStr = now.toDateString();
-
-  // ── Check chit-based alarms ──
-  chits.forEach((chit) => {
-    if (!Array.isArray(chit.alerts)) return;
-    chit.alerts.forEach((alert, alertIdx) => {
-      if (alert._type !== "alarm" || !alert.enabled || !alert.time) return;
-      const days = alert.days && alert.days.length > 0 ? alert.days : [currentDay];
-      if (!days.includes(currentDay)) return;
-      if (alert.time !== currentTime) return;
-
-      const key = `${chit.id}-${alertIdx}-${alert.time}-${dateStr}`;
-      if (_globalTriggeredAlarms.has(key)) return;
-      // Check snooze registry
-      const snoozeKey = `${chit.id}-${alertIdx}`;
-      if (_snoozeRegistry[snoozeKey] && Date.now() < _snoozeRegistry[snoozeKey]) return;
-      _globalTriggeredAlarms.add(key);
-
-      const label = `${_globalFmtTime(alert.time)}${alert.name ? " — " + alert.name : ""}`;
-      _globalPlayAlarm();
-      const modal = _showAlertModal({
-        icon: "🔔",
-        title: chit.title || "Alarm",
-        subtitle: label,
-        chitId: chit.id,
-        onDismiss: () => {
-          _globalStopAlarm();
-          if (alert.delete_after_dismiss) {
-            fetch(`/api/chits/${chit.id}`, { method: 'DELETE' })
-              .then(() => fetchChits())
-              .catch(err => console.error('Delete after dismiss failed:', err));
-          }
-        },
-        showSnooze: true,
-        snoozeKey: snoozeKey,
-        triggerKey: key,
-      });
-
-      _sendBrowserNotification(`🔔 Alarm: ${chit.title}`, label, chit.id);
-      syncSend('alarm_fired', { title: chit.title, subtitle: label, chitId: chit.id, snoozeKey: snoozeKey, triggerKey: key });
-    });
-  });
-
-  // ── Check independent alarms ──
-  if (Array.isArray(_independentAlerts)) {
-    _independentAlerts.forEach((ia) => {
-      const alertData = ia.data || ia;
-      if (alertData._type !== 'alarm' || !alertData.enabled || !alertData.time) return;
-      const days = alertData.days && alertData.days.length > 0 ? alertData.days : [currentDay];
-      if (!days.includes(currentDay)) return;
-      if (alertData.time !== currentTime) return;
-
-      const key = `ia-${ia.id}-${alertData.time}-${dateStr}`;
-      if (_globalTriggeredAlarms.has(key)) return;
-      const snoozeKey = `ia-${ia.id}`;
-      if (_snoozeRegistry[snoozeKey] && Date.now() < _snoozeRegistry[snoozeKey]) return;
-      _globalTriggeredAlarms.add(key);
-
-      const alarmName = alertData.name || 'Independent Alarm';
-      const label = `${_globalFmtTime(alertData.time)}${alertData.name ? " — " + alertData.name : ""}`;
-      _globalPlayAlarm();
-
-      _showAlertModal({
-        icon: "🔔",
-        title: alarmName,
-        subtitle: label,
-        onDismiss: () => _globalStopAlarm(),
-        showSnooze: true,
-        snoozeKey: snoozeKey,
-        triggerKey: key,
-      });
-
-      _sendBrowserNotification(`🔔 ${alarmName}`, label);
-      syncSend('alarm_fired', { title: alarmName, subtitle: label, snoozeKey: snoozeKey, triggerKey: key });
-    });
-  }
-
-  // Clean up old keys
-  _globalTriggeredAlarms.forEach((key) => {
-    if (!key.endsWith(now.toDateString())) _globalTriggeredAlarms.delete(key);
-  });
-
-  // ── Check for expired snoozes — re-fire alarms whose snooze just ran out ──
-  var _snoozeKeys = Object.keys(_snoozeRegistry);
-  _snoozeKeys.forEach(function(snoozeKey) {
-    var until = _snoozeRegistry[snoozeKey];
-    if (!until || Date.now() < until) return; // still snoozed
-    // Snooze expired — check if we already re-fired (use a special key)
-    var refireKey = 'snooze-refire-' + snoozeKey + '-' + dateStr;
-    if (_globalTriggeredAlarms.has(refireKey)) return;
-    _globalTriggeredAlarms.add(refireKey);
-    delete _snoozeRegistry[snoozeKey];
-
-    // Find the alarm to get its name/title
-    var alarmName = 'Alarm';
-    var alarmTime = '';
-    var chitId = null;
-
-    // Check independent alarms
-    if (snoozeKey.startsWith('ia-') && Array.isArray(_independentAlerts)) {
-      var iaId = snoozeKey.slice(3);
-      var ia = _independentAlerts.find(function(a) { return a.id === iaId; });
-      if (ia) {
-        var ad = ia.data || ia;
-        alarmName = ad.name || 'Independent Alarm';
-        alarmTime = ad.time || '';
-      }
-    } else {
-      // Check chit alarms (snoozeKey = "chitId-alertIdx")
-      var parts = snoozeKey.split('-');
-      if (parts.length >= 2) {
-        var cId = parts.slice(0, -1).join('-');
-        var aIdx = parseInt(parts[parts.length - 1]);
-        var chit = chits.find(function(c) { return c.id === cId; });
-        if (chit && Array.isArray(chit.alerts) && chit.alerts[aIdx]) {
-          alarmName = chit.title || 'Alarm';
-          alarmTime = chit.alerts[aIdx].time || '';
-          chitId = chit.id;
-        }
-      }
-    }
-
-    var label = _globalFmtTime(alarmTime) + (alarmName !== 'Alarm' ? ' — ' + alarmName : '');
-    _globalPlayAlarm();
-    _showAlertModal({
-      icon: '🔔',
-      title: alarmName,
-      subtitle: label + ' (snoozed)',
-      chitId: chitId,
-      onDismiss: function() { _globalStopAlarm(); },
-      showSnooze: true,
-      snoozeKey: snoozeKey,
-      triggerKey: refireKey,
-    });
-    _sendBrowserNotification('🔔 ' + alarmName, label);
-    syncSend('alarm_fired', { title: alarmName, subtitle: label + ' (snoozed)', chitId: chitId, snoozeKey: snoozeKey, triggerKey: refireKey });
-  });
-
-  // Delete Past Alarm Chits: auto-archive alarm-only chits whose time has passed
-  if (_chitOptions.delete_past_alarm_chits) {
-    chits.forEach((chit) => {
-      if (!Array.isArray(chit.alerts) || chit.alerts.length === 0) return;
-      if (chit.archived || chit.deleted) return;
-      // Only affect chits that are alarm-only (no dates, no notes, no checklist)
-      if (chit.start_datetime || chit.due_datetime || chit.note) return;
-      const hasActiveAlarm = chit.alerts.some(a => a._type === 'alarm' && a.enabled);
-      if (!hasActiveAlarm) return;
-      // Check if all alarm times for today have passed
-      const allPast = chit.alerts.filter(a => a._type === 'alarm' && a.enabled && a.time).every(a => a.time < currentTime);
-      if (allPast) {
-        fetch(`/api/chits/${chit.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...chit, archived: true }) }).catch(() => {});
-      }
-    });
-  }
-}
 
 function _globalCheckNotifications() {
   const now = new Date();
@@ -626,7 +146,7 @@ function _globalCheckNotifications() {
           : `${alert.value} ${alert.unit} ${dir} ${alert.targetType || "start"}`;
         const toastTitle = alert.message ? `${chit.title} — ${alert.message}` : chit.title;
         _showGlobalToast("📢", label, toastTitle, chit.id, null);
-        _sendBrowserNotification(`📢 Reminder: ${toastTitle}`, label, chit.id);
+        _sharedBrowserNotif(`📢 Reminder: ${toastTitle}`, label, chit.id);
       }
     });
   });
@@ -777,7 +297,7 @@ function _globalCheckWeatherNotification(chit, alert, alertIdx) {
 
   var label = '🌡️ ' + condLabel;
   _showGlobalToast('🌡️', label, chit.title, chit.id, null);
-  _sendBrowserNotification('🌡️ Weather: ' + chit.title, label, chit.id);
+  _sharedBrowserNotif('🌡️ Weather: ' + chit.title, label, chit.id);
 }
 
 /**
@@ -789,18 +309,6 @@ function _globalGetHabitCycleEnd(chit) {
   return _cwocGetHabitCycleEnd(freq);
 }
 
-function _getSnoozeMs() {
-  // Delegate to shared helper which properly parses units
-  if (typeof _sharedGetSnoozeMs === 'function') return _sharedGetSnoozeMs();
-  var s = window._snoozeLength || window._sharedSnoozeLength || '5 minutes';
-  var match = String(s).match(/(\d+)\s*(minute|hour|second)/i);
-  if (!match) return 5 * 60 * 1000;
-  var val = parseInt(match[1]);
-  var unit = match[2].toLowerCase();
-  if (unit.startsWith('hour')) return val * 3600000;
-  if (unit.startsWith('second')) return val * 1000;
-  return val * 60000;
-}
 
 function _startGlobalAlertSystem() {
   // Request notification permission
@@ -821,12 +329,9 @@ function _startGlobalAlertSystem() {
     .then((s) => { _globalTimeFormat = s.time_format || "24hour"; })
     .catch(() => {});
 
-  // Load persisted dismiss/snooze states before starting alarm checker
-  _loadAlertStates();
-
-  // Alarm checker is now handled by shared.js (_sharedCheckAlarms) on all pages.
-  // Keep the dashboard's _globalCheckAlarms for backward compat but don't start a separate interval.
-  // The shared system in shared.js handles everything.
+  // Load persisted dismiss/snooze states. Alarm checking, sound, and alert
+  // modals all live in shared-alarms.js (_sharedCheckAlarms) on every page.
+  _sharedLoadAlertStates();
 
   // Start notification checker (every 30 seconds)
   if (!_globalNotifInterval) {
@@ -915,7 +420,7 @@ function _startGlobalAlertSystem() {
   // Periodic re-fetch of independent alerts as safety net (every 30s)
   setInterval(function() {
     _fetchIndependentAlerts();
-    _loadAlertStates();
+    _sharedLoadAlertStates();
   }, 30000);
 }
 

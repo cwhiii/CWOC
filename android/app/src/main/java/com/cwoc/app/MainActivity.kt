@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.navigation.compose.rememberNavController
 import com.cwoc.app.data.local.dao.SyncMetadataDao
 import com.cwoc.app.data.repository.AuthEvent
@@ -205,8 +206,10 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        // Emit initial navigate_to from the launching intent (cold start from notification/widget)
-        val initialNavigateTo = intent?.getStringExtra("navigate_to")
+        // Emit initial navigate_to from the launching intent (cold start from notification/widget).
+        // Only on a fresh launch: on rotation Android recreates the activity with the
+        // original intent (removeExtra below isn't kept), which re-navigated the user.
+        val initialNavigateTo = if (savedInstanceState == null) intent?.getStringExtra("navigate_to") else null
         if (initialNavigateTo != null) {
             intent?.removeExtra("navigate_to")
             _navigateToFlow.value = initialNavigateTo
@@ -272,10 +275,13 @@ private fun CwocApp(
         getOrderedVisibleTabs(viewOrder)
     }
 
-    // Track selected C CAPTN tab
-    var selectedTab by remember { mutableStateOf(CCaptnTab.Tasks) }
+    // Track selected C CAPTN tab.
+    // rememberSaveable (not remember): rotation recreates the activity, and a
+    // plain remember reset this to Tasks and the flag below to false, so the
+    // landing-view jump re-ran on every rotation and switched views on the user.
+    var selectedTab by rememberSaveable { mutableStateOf(CCaptnTab.Tasks) }
     // Track whether we've already applied the landing view from settings
-    var landingViewApplied by remember { mutableStateOf(false) }
+    var landingViewApplied by rememberSaveable { mutableStateOf(false) }
 
     // Apply landing view from settings on first load
     LaunchedEffect(currentSettings?.landingView, currentSettings?.defaultView) {

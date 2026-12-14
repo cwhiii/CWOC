@@ -545,11 +545,11 @@ Settings endpoints use `request.state.user_id` from `AuthMiddleware` to scope da
 | `GET /api/settings/{user_id}` | `get_settings(user_id)` | Get user settings |
 | `POST /api/settings` | `save_settings(settings)` | Save user settings (INSERT OR REPLACE) |
 | `GET /api/standalone-alerts` | `get_standalone_alerts()` | List independent alerts |
-| `POST /api/standalone-alerts` | `create_standalone_alert(body)` | Create an independent alert |
-| `PUT /api/standalone-alerts/{alert_id}` | `update_standalone_alert(alert_id, body)` | Update an independent alert |
-| `DELETE /api/standalone-alerts/{alert_id}` | `delete_standalone_alert(alert_id)` | Delete an independent alert |
+| `POST /api/standalone-alerts` | `create_standalone_alert(body)` | Create an independent alert. Broadcasts `standalone_alerts_changed` (`_broadcast_standalone_alerts_changed`) so the Android app reschedules. |
+| `PUT /api/standalone-alerts/{alert_id}` | `update_standalone_alert(alert_id, body)` | Update an independent alert. Broadcasts `standalone_alerts_changed`. |
+| `DELETE /api/standalone-alerts/{alert_id}` | `delete_standalone_alert(alert_id)` | Delete an independent alert. Broadcasts `standalone_alerts_changed`. |
 | `GET /api/alert-state` | `get_alert_states()` | Get all non-expired alert states |
-| `POST /api/alert-state` | `set_alert_state(body)` | Set dismiss/snooze state for an alert |
+| `POST /api/alert-state` | `set_alert_state(body)` | Set dismiss/snooze state for an alert. Broadcasts `alert_dismissed` / `alert_snoozed` to every device (`_broadcast_alert_state`). |
 | `DELETE /api/alert-state/cleanup` | `cleanup_alert_states()` | Remove expired snooze/dismiss states |
 | `GET /api/sort-orders` | `get_sort_orders()` | Get all manual sort orders for the authenticated user |
 | `PUT /api/sort-orders/{view_tab}` | `save_sort_order(view_tab, body)` | Save manual sort order for a specific view tab |
@@ -687,6 +687,7 @@ Contact endpoints are scoped by `owner_id`. Users can access their own contacts 
 
 | Symbol | Description |
 |--------|-------------|
+| `broadcast_sync_from_thread(payload)` | Queue a sync message for polling clients and push it to WebSocket clients; safe from sync (threadpool) route handlers |
 | `_SyncHub` | Class managing WebSocket connections and message broadcasting (includes `__sync_id` in payloads) |
 | `_ws_ping_loop(ws)` | Async coroutine — sends `{"type": "__ping"}` every 30s, closes connection if no pong within 10s |
 | `_sync_geocode_fetch(url)` | Synchronous HTTP GET for geocoding |
@@ -1797,6 +1798,47 @@ Universal hotkey dispatch loaded by all pages. Contains the tab map and action k
 | `_cwocDispatchHotkey(e)` | Main entry point — dispatches tab and action hotkeys; returns true if consumed |
 | `_resolveHotkeyTab(keyLower)` | Resolve a hotkey to the correct tab, accounting for Notebook (n/h → Notebook when active) |
 
+#### shared-alarms.js
+Single source of the web alarm system: sounds, alert modal, dismiss/snooze persistence, the once-a-second alarm checker (chit + independent alarms), cross-tab/device sync, Quick Alert modal, global hotkeys. Loaded before `shared.js` on every page.
+
+| Function | Description |
+|----------|-------------|
+| `_sharedFmtTime(time24)` | Format a 24h time string respecting the user's time format setting |
+| `_sharedPlayAlarm()` | Play the alarm sound (looping, with 5-minute auto-stop) |
+| `cwocStopAllAlertSounds()` | Stop the alarm and timer sounds (`_sharedStopAlarm` + `_sharedStopTimer`) — used by every remote dismiss/snooze path |
+| `cwocCloseAlertModalsForKeys(keys)` | Close open alert overlays matching snooze/trigger keys from a live dismiss/snooze message |
+| `cwocReconcileOpenAlerts(states)` | Close open alerts the server says were dismissed/snoozed after they appeared (catch-up for missed messages) |
+| `_cwocRemoveAlertOverlay(overlay)` | Remove one alert overlay (used by remote close / reconcile) |
+| `_cwocAfterAlertsClosed()` | Stop sounds and clean up once remote-closed alert overlays are gone |
+| `_sharedStopAlarm()` | Stop the alarm sound and vibration |
+| `_sharedPlayTimer()` | Play the timer sound (looping) |
+| `_sharedStopTimer()` | Stop the timer sound |
+| `_sharedGetSnoozeMs()` | Get the snooze duration in milliseconds from settings |
+| `_sharedPersistDismiss(key)` | Persist an alert dismiss state to the API |
+| `_sharedPersistSnooze(key, untilTs)` | Persist an alert snooze state to the API |
+| `_sharedLoadAlertStates()` | Load persisted dismiss/snooze states from the API |
+| `_sharedFetchData()` | Fetch chits and independent alerts for the alarm system |
+| `cwocBuildAlarmCard(opts)` | Build the shared alarm card UI used by the chit editor and the independent alerts board |
+| `_sharedShowAlertModal(opts)` | Show a bold full-screen alert modal with dismiss, snooze, and navigation buttons; `opts.onUserDismiss` runs only on the Dismiss button or ESC; tab-sync dismiss/snooze broadcast |
+| `_sharedDismissModal(overlay, opts)` | Dismiss and remove an alert modal overlay |
+| `_sharedBrowserNotif(title, body, chitId)` | Show a browser notification for an alert |
+| `_sharedDeleteChitAfterDismiss(chitId)` | Soft-delete a chit after its alarm is dismissed (alarm option "delete after dismissal") |
+| `_sharedArchivePastAlarmChits(currentTime)` | Once a minute, archive alarm-only chits whose alarms have all passed (chit option `delete_past_alarm_chits`) |
+| `_sharedCheckAlarms()` | The alarm checker — runs every second, checks chit alarms and independent alerts |
+| `_initSharedAlarmSync()` | Register sync handlers for alarm_fired, alert_dismissed, alert_snoozed, timer_fired, etc. |
+| `_initSharedAlarmSystem()` | Initialize the global alarm system (settings, state, data fetch, interval, sync) |
+| `_openQuickAlertModal()` | Open the Quick Alert modal (! hotkey) — shows R/A/T/S type picker (Reminder, Alarm, Timer, Stopwatch) |
+| `_closeQuickAlertModal()` | Close the Quick Alert modal |
+| `_quickAlertShowEditor(type)` | Show the inline editor form for the selected alert type inside the quick alert modal |
+| `_quickAlertSave(type, data, andView, autoStart)` | Save alert from quick alert editor — routes reminder to _quickReminderSave, others context-aware (editor vs dashboard vs standalone) |
+| `_quickReminderSave(data, andView)` | Create a chit with point_in_time date and notification alert from the Quick Reminder form |
+| `_quickAlertAddToChit(type)` | Deprecated — now handled by _quickAlertSave |
+| `_quickAlertAddIndependent(type)` | Deprecated |
+| `_quickAlertAddIndependentDashboard(type)` | Deprecated |
+| `_quickAlertJumpToIndependent()` | Switch to Alarms tab in independent mode after creating an alert |
+| `_showQuickAlertToast(type)` | Show a brief toast confirming alert/reminder creation (non-dashboard pages) |
+| `_initSharedHotkeys()` | Register the global keydown listener for !, \`, ~ hotkeys on all pages |
+
 #### shared.js (coordinator)
 
 Coordinator for shared code between dashboard and editor. Contains glue code for quick-edit, recurrence actions, notes layout, mobile UI, weather, audio, sync, and the global alarm system.
@@ -1870,33 +1912,6 @@ Coordinator for shared code between dashboard and editor. Contains glue code for
 | `_pageHasUnsavedChanges()` | Check if the current page has unsaved changes (works across all page types) |
 | `_showAutoRefreshBanner()` | Show a banner warning that data was updated on another device |
 | `_handleRemoteDataChange(type)` | Handle a remote data change — auto-reload or show warning if unsaved |
-| `_sharedFmtTime(time24)` | Format a 24h time string respecting the user's time format setting |
-| `_sharedPlayAlarm()` | Play the alarm sound (looping, with 5-minute auto-stop) |
-| `_sharedStopAlarm()` | Stop the alarm sound and vibration |
-| `_sharedPlayTimer()` | Play the timer sound (looping) |
-| `_sharedStopTimer()` | Stop the timer sound |
-| `_sharedGetSnoozeMs()` | Get the snooze duration in milliseconds from settings |
-| `_sharedPersistDismiss(key)` | Persist an alert dismiss state to the API |
-| `_sharedPersistSnooze(key, untilTs)` | Persist an alert snooze state to the API |
-| `_sharedLoadAlertStates()` | Load persisted dismiss/snooze states from the API |
-| `_sharedFetchData()` | Fetch chits and independent alerts for the alarm system |
-| `_sharedShowAlertModal(opts)` | Show a bold full-screen alert modal with dismiss, snooze, and navigation buttons |
-| `_sharedDismissModal(overlay, opts)` | Dismiss and remove an alert modal overlay |
-| `_sharedBrowserNotif(title, body, chitId)` | Show a browser notification for an alert |
-| `_sharedCheckAlarms()` | The alarm checker — runs every second, checks chit alarms and independent alerts |
-| `_initSharedAlarmSync()` | Register sync handlers for alarm_fired, alert_dismissed, alert_snoozed, timer_fired, etc. |
-| `_initSharedAlarmSystem()` | Initialize the global alarm system (settings, state, data fetch, interval, sync) |
-| `_openQuickAlertModal()` | Open the Quick Alert modal (! hotkey) — shows R/A/T/S type picker (Reminder, Alarm, Timer, Stopwatch) |
-| `_closeQuickAlertModal()` | Close the Quick Alert modal |
-| `_quickAlertShowEditor(type)` | Show the inline editor form for the selected alert type inside the quick alert modal |
-| `_quickAlertSave(type, data, andView, autoStart)` | Save alert from quick alert editor — routes reminder to _quickReminderSave, others context-aware (editor vs dashboard vs standalone) |
-| `_quickReminderSave(data, andView)` | Create a chit with point_in_time date and notification alert from the Quick Reminder form |
-| `_quickAlertAddToChit(type)` | Deprecated — now handled by _quickAlertSave |
-| `_quickAlertAddIndependent(type)` | Deprecated |
-| `_quickAlertAddIndependentDashboard(type)` | Deprecated |
-| `_quickAlertJumpToIndependent()` | Switch to Alarms tab in independent mode after creating an alert |
-| `_showQuickAlertToast(type)` | Show a brief toast confirming alert/reminder creation (non-dashboard pages) |
-| `_initSharedHotkeys()` | Register the global keydown listener for !, \`, ~ hotkeys on all pages |
 | `_printNoteWithChoice(text, title)` | Show a modal with Raw/Rendered choice, then open a print tab with the note content |
 | `_openPrintTab(text, title, mode)` | Print note content via a hidden iframe without leaving the page (raw or rendered) |
 | `_printAttachment(chitId, attachment)` | Print a single attachment — images render inline, PDFs open in new window, text files fetch and render, other types show metadata |
@@ -2257,28 +2272,15 @@ Depends on: `shared-sidebar.js` (`_cwocInitSidebar`, `toggleSidebar`, `restoreSi
 | `_escapeHtml(str)` | Escape HTML special characters for safe insertion |
 
 #### main-alerts.js
+Chit notification checks and timer-done alerts. Alarm ringing, sounds, and dismiss/snooze live in `shared-alarms.js`.
 
 | Function | Description |
 |----------|-------------|
-| `_loadAlertStates()` | Load persisted dismiss/snooze states from the backend API |
-| `_persistDismiss(alertKey)` | Persist an alert dismiss state to the backend |
-| `_persistSnooze(snoozeKey, untilTs)` | Persist an alert snooze state with expiry timestamp to the backend |
-| `_globalFmtTime(time24)` | Format a 24h time string respecting the global time format setting |
-| `_globalPlayAlarm()` | Play the alarm sound (looping, with 5-minute auto-stop) |
-| `_globalStopAlarm()` | Stop the alarm sound and clear the auto-stop timeout |
-| `_globalPlayTimer()` | Play the timer sound (looping) |
-| `_globalStopTimer()` | Stop the timer sound |
-| `_globalDayAbbr(date)` | Get the 3-letter day abbreviation for a Date object |
-| `_showGlobalToast(emoji, label, chitTitle, chitId, onDismiss)` | Show a persistent toast notification; delegates alarms to the alert modal |
-| `_showAlertModal(opts)` | Show a bold full-screen alert modal with dismiss, snooze, and open buttons |
-| `_dismissAlertModal(overlay, onDismiss)` | Dismiss and remove an alert modal overlay with animation |
-| `_showTimerDoneModal(timerName, onDismiss)` | Show a "Time's up!" alert modal for a completed timer |
-| `_sendBrowserNotification(title, body, chitId, playSound)` | Send a browser notification with vibration and click-to-open |
-| `_globalCheckAlarms()` | Check all chit-based and independent alarms against the current time |
+| `_showGlobalToast(emoji, label, chitTitle, chitId, onDismiss)` | Show a persistent toast notification for chit notifications |
+| `_showTimerDoneModal(timerName, onDismiss)` | Show a "Time's up!" alert via `_sharedShowAlertModal` and broadcast `timer_dismissed` |
 | `_globalCheckNotifications()` | Check all chit notification alerts against their fire times; supports habit cycle-end targeting, only_if_undone suppression, and weather-based notifications |
 | `_globalCheckWeatherNotification(chit, alert, alertIdx)` | Check a weather notification against the chit's weather_data; fires once per day if forecast condition is met |
 | `_globalGetHabitCycleEnd(chit)` | Calculate the end-of-cycle datetime for a habit chit using its recurrence_rule.freq |
-| `_getSnoozeMs()` | Get the snooze duration in milliseconds from settings |
 | `_startGlobalAlertSystem()` | Initialize the global alert system — permissions, intervals, sync listeners |
 
 #### main-search.js
@@ -5022,7 +5024,7 @@ shared-auth.js            ← MUST load first (getCurrentUser, isAdmin, waitForA
               │     main-views-alarms.js
               │     main-views-indicators.js
               │     main-views.js      (coordinator — uses shared-tags, shared-sort, shared-indicators)
-              │     main-alerts.js     (uses shared alarm system from shared.js)
+              │     main-alerts.js     (uses shared alarm system from shared-alarms.js)
               │     main-search.js
               │     main-email.js      (email tab view — displayEmailView, _emailComputeFingerprint, _emailInvalidateThreadCache, _emailInvalidateDomCache, _emailRenderThreadsProgressively, _emailSaveEditorReturnState, _checkMail, _composeEmail, _updateEmailBadge, _emailQuickArchive, _emailQuickDelete, _emailHasReply, _emailDetectTracking, _emailGetContactImage, _toggleEmailUnreadTop, _emailShowErrorWithSettingsLink, _emailInjectNests, _buildNestedChitCard, _nestGetContentPreview)
               │     main-email-bundles.js (bundle toolbar, tabs, filtering, modal, context menu, reorder — _fetchBundles, _filterByBundle, _renderBundleToolbar, _openBundleModal, _showBundleContextMenu)

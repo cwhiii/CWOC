@@ -524,6 +524,19 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
 # Standalone (Independent) Alerts
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _broadcast_standalone_alerts_changed(action: str, alert_id: str) -> None:
+    """Tell connected devices the independent alerts changed.
+    Independent alerts aren't part of the chit sync, so without this the Android
+    app wouldn't learn about alarms created/edited/deleted on web until the
+    Alerts screen was opened — and so couldn't ring them. Best-effort."""
+    try:
+        from src.backend.routes.health import broadcast_sync_from_thread
+        broadcast_sync_from_thread({"type": "standalone_alerts_changed", "action": action, "id": alert_id})
+        logger.info(f"Standalone alerts broadcast: {action} id={alert_id}")
+    except Exception as e:
+        logger.warning(f"Standalone alerts broadcast failed (best-effort): {action} id={alert_id}: {e}")
+
+
 @router.get("/api/standalone-alerts")
 def get_standalone_alerts(request: Request):
     conn = None
@@ -571,6 +584,7 @@ def create_standalone_alert(body: dict, request: Request):
         except Exception as e:
             logger.error(f"Audit logging failed for independent alert creation: {str(e)}")
         conn.commit()
+        _broadcast_standalone_alerts_changed("created", alert_id)
         data["id"] = alert_id
         data["created_datetime"] = now
         data["modified_datetime"] = now
@@ -619,6 +633,7 @@ def update_standalone_alert(alert_id: str, body: dict, request: Request):
         except Exception as e:
             logger.error(f"Audit logging failed for independent alert update: {str(e)}")
         conn.commit()
+        _broadcast_standalone_alerts_changed("updated", alert_id)
         data["id"] = alert_id
         data["modified_datetime"] = now
         return data
@@ -655,6 +670,7 @@ def delete_standalone_alert(alert_id: str, request: Request):
         except Exception as e:
             logger.error(f"Audit logging failed for independent alert deletion: {str(e)}")
         conn.commit()
+        _broadcast_standalone_alerts_changed("deleted", alert_id)
         return {"message": "Standalone alert deleted"}
     except HTTPException:
         raise
@@ -694,6 +710,29 @@ def get_alert_states(request: Request):
             conn.close()
 
 
+def _broadcast_alert_state(alert_key: str, state: str, until_ts) -> None:
+    """Tell every connected device that an alert was dismissed or snoozed.
+
+    Previously only the dismissing tab's own WebSocket message told others, so
+    a tab/device that dismissed while reconnecting left the alarm ringing
+    everywhere else. The key is sent as both snoozeKey and triggerKey because
+    receivers match an open alert by either.
+    """
+    from src.backend.routes.health import broadcast_sync_from_thread
+    if state == "snoozed":
+        until_ms = None
+        try:
+            if until_ts:
+                until_ms = int(datetime.fromisoformat(str(until_ts).replace("Z", "+00:00")).timestamp() * 1000)
+        except Exception as e:
+            logger.warning(f"Alert snooze broadcast: bad until_ts {until_ts!r}: {e}")
+        payload = {"type": "alert_snoozed", "snoozeKey": alert_key, "triggerKey": alert_key, "snoozeUntil": until_ms}
+    else:
+        payload = {"type": "alert_dismissed", "snoozeKey": alert_key, "triggerKey": alert_key}
+    logger.info(f"Alert state broadcast: {payload['type']} key={alert_key}")
+    broadcast_sync_from_thread(payload)
+
+
 @router.post("/api/alert-state")
 def set_alert_state(body: dict, request: Request):
     """Set dismiss/snooze state for an alert key, scoped to the authenticated user."""
@@ -715,6 +754,7 @@ def set_alert_state(body: dict, request: Request):
             (alert_key, state, until_ts, now, user_id)
         )
         conn.commit()
+        _broadcast_alert_state(alert_key, state, until_ts)
         return {"alert_key": alert_key, "state": state, "until_ts": until_ts}
     except HTTPException:
         raise

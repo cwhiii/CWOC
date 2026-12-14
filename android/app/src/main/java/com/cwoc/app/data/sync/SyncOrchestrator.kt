@@ -38,7 +38,9 @@ class SyncOrchestrator @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
     private val webSocketClient: WebSocketClient,
     private val syncEngine: SyncEngine,
-    private val syncMetadataDao: SyncMetadataDao
+    private val syncMetadataDao: SyncMetadataDao,
+    private val apiService: com.cwoc.app.data.remote.CwocApiService,
+    private val standaloneAlertRepository: com.cwoc.app.data.repository.StandaloneAlertRepository
 ) {
 
     companion object {
@@ -93,6 +95,11 @@ class SyncOrchestrator @Inject constructor(
                 if (!wasConnected && connected) {
                     Log.d(TAG, "WebSocket reconnected — triggering catch-up sync")
                     triggerCatchUpSync()
+                    // Catch up on alarms dismissed/snoozed elsewhere while we were disconnected
+                    scope.launch { com.cwoc.app.notification.AlertStateSync.reconcile(context, apiService) }
+                    // Independent alerts aren't in the chit sync — refresh them so
+                    // IndependentAlarmScheduler rings what was set up on web
+                    scope.launch { refreshStandaloneAlerts("reconnect") }
                 }
                 wasConnected = connected
             }
@@ -161,6 +168,22 @@ class SyncOrchestrator @Inject constructor(
     private suspend fun handleWebSocketMessage(message: WebSocketMessage) {
         Log.d(TAG, "WebSocket message received: type=${message.type}, entity=${message.entity}, id=${message.id}")
 
+        // An alarm was dismissed/snoozed on another tab or device — stop it here too
+        if (message.type == "alert_dismissed" || message.type == "alert_snoozed") {
+            Log.d(TAG, "Remote ${message.type}: snoozeKey=${message.snoozeKey}, triggerKey=${message.triggerKey}")
+            com.cwoc.app.notification.AlertStateSync.silence(
+                context, listOf(message.snoozeKey, message.triggerKey), message.type
+            )
+            return
+        }
+
+        // Independent alerts changed on another tab/device — refresh the local cache
+        // (IndependentAlarmScheduler reschedules from it)
+        if (message.type == "standalone_alerts_changed") {
+            refreshStandaloneAlerts("ws ${message.type}")
+            return
+        }
+
         if (message.type !in SYNC_TRIGGER_TYPES) {
             Log.d(TAG, "Unrecognized WebSocket message type: ${message.type} — ignoring")
             return
@@ -177,6 +200,15 @@ class SyncOrchestrator @Inject constructor(
 
         Log.d(TAG, "Change notification — triggering incremental pull")
         performSyncAndHandleQueue()
+    }
+
+    private suspend fun refreshStandaloneAlerts(reason: String) {
+        Log.d(TAG, "Refreshing independent alerts ($reason)")
+        try {
+            standaloneAlertRepository.fetchAndCache()
+        } catch (e: Exception) {
+            Log.e(TAG, "Independent alerts refresh failed ($reason): ${e.message}", e)
+        }
     }
 
     /**

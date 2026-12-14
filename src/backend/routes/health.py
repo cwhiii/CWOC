@@ -291,6 +291,27 @@ class _SyncHub:
 _sync_hub = _SyncHub()
 
 
+def broadcast_sync_from_thread(payload: dict) -> None:
+    """Queue a sync message for polling clients and push it to WebSocket clients.
+
+    Safe to call from synchronous (threadpool) route handlers: the WebSocket
+    send is scheduled on the main event loop. Best-effort — never raises.
+    """
+    global _sync_next_id
+    try:
+        msg = {"id": _sync_next_id, "data": payload, "ts": time.time()}
+        _sync_next_id += 1
+        _sync_messages.append(msg)
+        if len(_sync_messages) > _sync_max_messages:
+            _sync_messages[:] = _sync_messages[-_sync_max_messages:]
+        if _sync_event_loop is not None:
+            asyncio.run_coroutine_threadsafe(_sync_hub.broadcast(payload, msg_id=msg["id"]), _sync_event_loop)
+        else:
+            logger.info(f"Sync broadcast queued for polling only (no event loop yet): {payload.get('type')}")
+    except Exception as e:
+        logger.warning(f"Sync broadcast failed (best-effort): {e}")
+
+
 async def _ws_ping_loop(ws: WebSocket):
     """Send {"type": "__ping"} every SYNC_PING_INTERVAL seconds.
 

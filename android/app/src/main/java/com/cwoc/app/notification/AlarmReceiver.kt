@@ -15,8 +15,17 @@ import androidx.core.content.ContextCompat
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import android.graphics.BitmapFactory
+import kotlinx.coroutines.launch
 
 private const val TAG = "CWOC_ALARM_RECV"
+
+/** Lets this plain BroadcastReceiver reach the Hilt-provided API client. */
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+interface AlarmReceiverEntryPoint {
+    fun apiService(): com.cwoc.app.data.remote.CwocApiService
+    fun independentAlarmScheduler(): IndependentAlarmScheduler
+}
 
 /**
  * BroadcastReceiver that fires when an AlarmManager alarm triggers.
@@ -27,6 +36,10 @@ private const val TAG = "CWOC_ALARM_RECV"
  * Routes to the correct notification channel (alarms, reminders, timers),
  * builds the notification with chit title and appropriate priority/sound,
  * and creates a PendingIntent to open the ChitEditor on tap.
+ *
+ * Independent alarms (chitId "ia-{id}", see IndependentAlarmScheduler) use the
+ * same path; their tap opens the Alarms tab, and the next occurrence is queued
+ * right after the ring.
  */
 class AlarmReceiver : BroadcastReceiver() {
 
@@ -71,9 +84,10 @@ class AlarmReceiver : BroadcastReceiver() {
             AlertType.TIMER -> NotificationChannelManager.CHANNEL_ID_TIMERS
         }
 
+        val isIndependent = IndependentAlarmScheduler.isIndependentKey(chitId)
         // Determine content text based on type
         val contentText = when (alertType) {
-            AlertType.ALARM -> "CWOC Alarm"
+            AlertType.ALARM -> if (isIndependent) "Independent Alarm" else "CWOC Alarm"
             AlertType.REMINDER -> "CWOC Reminder"
             AlertType.TIMER -> "CWOC Timer"
         }
@@ -85,10 +99,10 @@ class AlarmReceiver : BroadcastReceiver() {
             AlertType.TIMER -> NotificationCompat.PRIORITY_HIGH
         }
 
-        // Create PendingIntent to open ChitEditor on tap
+        // Tap opens the chit in the editor; independent alarms open the Alarms tab
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("navigate_to", "editor/$chitId")
+            putExtra("navigate_to", if (isIndependent) "alerts" else "editor/$chitId")
         }
 
         val notificationId = getRequestCode(chitId, alertIndex)
@@ -155,12 +169,34 @@ class AlarmReceiver : BroadcastReceiver() {
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 Log.w(TAG, "POST_NOTIFICATIONS permission not granted — cannot show notification")
+                if (isIndependent) rescheduleIndependent(context, chitId)
                 return
             }
         }
 
         NotificationManagerCompat.from(context).notify(notificationId, notification)
         Log.d(TAG, "Notification posted: id=$notificationId")
+        if (isIndependent) rescheduleIndependent(context, chitId)
+    }
+
+    /**
+     * Queue the next occurrence of an independent alarm after it rings
+     * (chit alarms are re-queued by NotificationScheduler on sync/boot).
+     */
+    private fun rescheduleIndependent(context: Context, key: String) {
+        val pending = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                dagger.hilt.android.EntryPointAccessors
+                    .fromApplication(context.applicationContext, AlarmReceiverEntryPoint::class.java)
+                    .independentAlarmScheduler()
+                    .rescheduleOne(key)
+            } catch (e: Exception) {
+                Log.e(TAG, "rescheduleIndependent($key) failed: ${e.message}", e)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     /**
@@ -206,6 +242,14 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         Log.d(TAG, "Snoozed alarm rescheduled for ${java.time.Instant.ofEpochMilli(snoozeMillis)}")
+        // Independent alarms share one PendingIntent slot with their next occurrence;
+        // remember the snooze so a table change doesn't overwrite it
+        if (IndependentAlarmScheduler.isIndependentKey(chitId)) {
+            IndependentAlarmScheduler.rememberSnooze(context, chitId, snoozeMillis)
+        }
+
+        // Tell web tabs and other devices to stop ringing too
+        reportAlertState(context, chitId, alertIndex, "snoozed", snoozeMillis)
     }
 
     /**
@@ -220,6 +264,30 @@ class AlarmReceiver : BroadcastReceiver() {
         // Cancel the notification
         val notificationId = getRequestCode(chitId, alertIndex)
         NotificationManagerCompat.from(context).cancel(notificationId)
+        AlarmSoundPlayer.stop()
+
+        // Tell web tabs and other devices to stop ringing too
+        reportAlertState(context, chitId, alertIndex, "dismissed", null)
+    }
+
+    /**
+     * Report a dismiss/snooze to the server (which tells every other tab/device).
+     * Runs off the main thread; goAsync keeps the receiver alive until it finishes.
+     */
+    private fun reportAlertState(context: Context, chitId: String, alertIndex: Int, state: String, untilMillis: Long?) {
+        val pending = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                val api = dagger.hilt.android.EntryPointAccessors
+                    .fromApplication(context.applicationContext, AlarmReceiverEntryPoint::class.java)
+                    .apiService()
+                AlertStateSync.report(api, chitId, alertIndex, state, untilMillis)
+            } catch (e: Exception) {
+                Log.e(TAG, "reportAlertState($state, $chitId/$alertIndex) failed: ${e.message}", e)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 
     /**

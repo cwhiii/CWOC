@@ -16,6 +16,7 @@ import com.cwoc.app.data.sync.NetworkFallbackState
 import com.cwoc.app.data.sync.SyncOrchestrator
 import com.cwoc.app.notification.NotificationChannelManager
 import com.cwoc.app.notification.NotificationScheduler
+import com.cwoc.app.notification.IndependentAlarmScheduler
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -48,6 +49,9 @@ class CwocApplication : Application(), Configuration.Provider, ImageLoaderFactor
 
     @Inject
     lateinit var notificationScheduler: NotificationScheduler
+
+    @Inject
+    lateinit var independentAlarmScheduler: IndependentAlarmScheduler
 
     @Inject
     lateinit var prefs: SharedPreferences
@@ -134,6 +138,15 @@ class CwocApplication : Application(), Configuration.Provider, ImageLoaderFactor
             }
         } catch (e: Exception) {
             Log.e("CWOC_APP", "Failed to launch rescheduleAll: ${e.message}", e)
+        }
+
+        // Ring independent alarms: follows the local standalone_alerts table and
+        // reschedules on every change (create/edit/delete/sync)
+        try {
+            Log.d("CWOC_APP", "Application onCreate — starting IndependentAlarmScheduler")
+            independentAlarmScheduler.start()
+        } catch (e: Exception) {
+            Log.e("CWOC_APP", "Failed to start IndependentAlarmScheduler: ${e.message}", e)
         }
 
         // Register AppLifecycleObserver to ensure SyncForegroundService is running

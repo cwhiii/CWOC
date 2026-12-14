@@ -429,9 +429,12 @@
       delete window._sharedSnoozeRegistry[msg.snoozeKey];
       if (typeof _snoozeRegistry !== 'undefined') delete _snoozeRegistry[msg.snoozeKey];
     }
-    // Stop all sounds
-    if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
-    if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
+    // Stop all sounds (both the dashboard and the shared alarm players)
+    if (typeof cwocStopAllAlertSounds === 'function') cwocStopAllAlertSounds();
+    else {
+      if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
+      if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
+    }
     // Remove matching alert modals
     document.querySelectorAll('[data-cwoc-alert]').forEach(function(ov) {
       if (ov._snoozeKey === msg.snoozeKey || ov._triggerKey === msg.triggerKey) {
@@ -456,9 +459,12 @@
       window._sharedSnoozeRegistry[msg.snoozeKey] = msg.snoozeUntil;
     }
     if (msg.triggerKey && window._sharedAlarmTriggered) window._sharedAlarmTriggered.delete(msg.triggerKey);
-    // Stop sounds
-    if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
-    if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
+    // Stop sounds (both the dashboard and the shared alarm players)
+    if (typeof cwocStopAllAlertSounds === 'function') cwocStopAllAlertSounds();
+    else {
+      if (typeof _sharedStopAlarm === 'function') _sharedStopAlarm();
+      if (typeof _sharedStopTimer === 'function') _sharedStopTimer();
+    }
     // Remove matching alert modals
     document.querySelectorAll('[data-cwoc-alert]').forEach(function(ov) {
       if (ov._snoozeKey === msg.snoozeKey || ov._triggerKey === msg.triggerKey) {

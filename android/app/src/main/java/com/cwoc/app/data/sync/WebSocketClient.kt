@@ -43,7 +43,10 @@ data class WebSocketMessage(
     val type: String,
     val entity: String? = null,
     val id: String? = null,
-    val serverVersion: Int? = null
+    val serverVersion: Int? = null,
+    /** Alert keys for alert_dismissed / alert_snoozed (web format, e.g. "{chitId}-{alertIndex}"). */
+    val snoozeKey: String? = null,
+    val triggerKey: String? = null
 )
 
 /**
@@ -416,7 +419,9 @@ class WebSocketClientImpl @Inject constructor(
                 type = json.optString("type", "unknown"),
                 entity = json.optString("entity", null),
                 id = json.optString("id", null),
-                serverVersion = if (json.has("server_version")) json.optInt("server_version") else null
+                serverVersion = if (json.has("server_version")) json.optInt("server_version") else null,
+                snoozeKey = json.optString("snoozeKey", null),
+                triggerKey = json.optString("triggerKey", null)
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse WebSocket message: $text", e)

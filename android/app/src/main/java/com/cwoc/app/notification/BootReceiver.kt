@@ -28,6 +28,7 @@ class BootReceiver : BroadcastReceiver() {
     @InstallIn(SingletonComponent::class)
     interface BootReceiverEntryPoint {
         fun notificationScheduler(): NotificationScheduler
+        fun independentAlarmScheduler(): IndependentAlarmScheduler
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -50,10 +51,19 @@ class BootReceiver : BroadcastReceiver() {
             BootReceiverEntryPoint::class.java
         )
         val scheduler = entryPoint.notificationScheduler()
+        val independentScheduler = entryPoint.independentAlarmScheduler()
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 scheduler.rescheduleAll()
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_BOOT", "Chit alarm reschedule failed on boot: ${e.message}", e)
+            }
+            try {
+                independentScheduler.rescheduleAll()
+                independentScheduler.start()
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_BOOT", "Independent alarm reschedule failed on boot: ${e.message}", e)
             } finally {
                 pendingResult.finish()
             }

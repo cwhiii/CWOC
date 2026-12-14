@@ -43,7 +43,8 @@ let _cachedTagObjects = [];
 let _chitOptions = { fade_past_chits: true, highlight_overdue_chits: true, highlight_blocked_chits: true, delete_past_alarm_chits: false, show_tab_counts: false };
 
 /* ── Snooze registry: { chitId-alertIdx: expiresAtMs } ───────────────────── */
-let _snoozeRegistry = {};
+// Same object as the shared alarm system's registry (one source of truth)
+let _snoozeRegistry = window._sharedSnoozeRegistry || (window._sharedSnoozeRegistry = {});
 
 /* ── Default search filters per tab (loaded from settings) ───────────────── */
 let _defaultFilters = {};

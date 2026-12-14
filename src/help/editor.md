@@ -65,6 +65,10 @@ Notifications fire relative to a chit's date/time fields. The first dropdown sel
 
 Alarms trigger system notifications with sound on all platforms (macOS, Linux, Android) via the browser Notification API. On Android and Linux Firefox, the device will also vibrate. If sound cannot autoplay due to browser restrictions, a tap or keypress will unlock audio playback. Grant notification permission when prompted for full functionality.
 
+Dismissing or snoozing an alarm anywhere stops it everywhere: every open browser tab, other computers and phones, and the [Android app](/frontend/html/help.html#install-app). This works both ways — dismiss an alarm's notification on the phone and the web alarm stops too. A device that was offline catches up when it reconnects (web checks every 30 seconds).
+
+The Android app rings both chit alarms and independent alarms (the Alarms column of the independent alerts board). Independent alarms you create, edit, or delete on web reach the phone right away while it is connected, and the phone reschedules them after a reboot. Tapping an independent alarm's notification opens the Alarms tab.
+
 ## Independent Alerts Board
 
 Switch to the **Independent** view mode in the Alarms tab sidebar to access a 3-column board for quick alarms, timers, and stopwatches that aren't connected to any chit. Click the **+** button in each column header to add a new item. Edit names, times, and durations inline — changes save automatically on blur. Delete items with the ❌ button. Timers and stopwatches have Start/Pause, Reset, and Lap controls just like in the chit editor. Timers and stopwatches start immediately when created — no save step needed.

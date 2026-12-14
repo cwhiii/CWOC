@@ -34,9 +34,13 @@ class StandaloneAlertRepository @Inject constructor(
                 val entities = dtos.map { it.toEntity() }
                 standaloneAlertDao.deleteAll()
                 standaloneAlertDao.insertAll(entities)
+                android.util.Log.d("CWOC_STANDALONE", "fetchAndCache: cached ${entities.size} independent alerts")
+            } else {
+                android.util.Log.e("CWOC_STANDALONE", "fetchAndCache: HTTP ${response.code()} ${response.errorBody()?.string()}")
             }
-        } catch (_: Exception) {
-            // On failure, return existing cached data without error state
+        } catch (e: Exception) {
+            // On failure, keep existing cached data without error state
+            android.util.Log.e("CWOC_STANDALONE", "fetchAndCache failed: ${e.javaClass.simpleName}: ${e.message}", e)
         }
     }
 

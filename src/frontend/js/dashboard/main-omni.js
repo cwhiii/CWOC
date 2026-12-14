@@ -1273,10 +1273,10 @@ function _renderOmniHST(contentEl, chronoItems, sectionConfig) {
         if (clockMode === 'hst') {
             timeOverlay.textContent = hstVal + ' sd';
         } else if (clockMode === 'system') {
-            // Use _globalFmtTime if available (same as clock modal uses)
+            // Use the shared time formatter (same as the clock modal)
             var timeStr = String(h24).padStart(2, '0') + ':' + String(min).padStart(2, '0');
-            if (typeof _globalFmtTime === 'function') {
-                timeStr = _globalFmtTime(timeStr);
+            if (typeof _sharedFmtTime === 'function') {
+                timeStr = _sharedFmtTime(timeStr);
             } else if (typeof _sharedFmtTime === 'function') {
                 timeStr = _sharedFmtTime(timeStr);
             }
@@ -1825,8 +1825,8 @@ function _renderTempStripSegments(stripEl, hourlyTemps) {
         var h = Math.floor(totalMinutes / 60);
         var m = totalMinutes % 60;
         var timeStr = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
-        if (typeof _globalFmtTime === 'function') {
-            timeStr = _globalFmtTime(timeStr);
+        if (typeof _sharedFmtTime === 'function') {
+            timeStr = _sharedFmtTime(timeStr);
         } else if (typeof _sharedFmtTime === 'function') {
             timeStr = _sharedFmtTime(timeStr);
         }

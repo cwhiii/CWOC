@@ -329,58 +329,18 @@ class NotificationSchedulerImpl @Inject constructor(
      * otherwise the next matching day).
      */
     private fun parseAlarmAlert(chit: ChitEntity, alertMap: Map<String, Any>, index: Int): ChitAlert? {
-        val enabled = alertMap["enabled"]
-        // Gson deserializes booleans as Boolean, but sometimes as String
-        val isEnabled = when (enabled) {
-            is Boolean -> enabled
-            is String -> enabled.equals("true", ignoreCase = true)
-            else -> false
-        }
-        if (!isEnabled) return null
-
-        val timeStr = alertMap["time"] as? String ?: return null // "HH:MM"
-        val parts = timeStr.split(":")
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-
-        // Parse days array — e.g. ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        @Suppress("UNCHECKED_CAST")
-        val daysRaw = alertMap["days"] as? List<String>
-        val targetDays = if (!daysRaw.isNullOrEmpty()) {
-            daysRaw.mapNotNull { dayStringToDayOfWeek(it) }.toSet()
-        } else {
-            // No days specified = every day
-            DayOfWeek.entries.toSet()
-        }
-
-        if (targetDays.isEmpty()) return null
-
-        // Determine timezone: use chit's timezone if set, otherwise device local
+        // Timezone: chit's own if set, otherwise device local
         val zoneId = getChitZoneId(chit)
-        val now = ZonedDateTime.now(zoneId)
-        val alarmTime = LocalTime.of(hour, minute)
-
-        // Find the next occurrence: check today first, then subsequent days
-        var candidate = now.toLocalDate()
-        for (i in 0..7) {
-            val checkDate = candidate.plusDays(i.toLong())
-            if (targetDays.contains(checkDate.dayOfWeek)) {
-                val candidateDateTime = ZonedDateTime.of(checkDate, alarmTime, zoneId)
-                if (candidateDateTime.toInstant().toEpochMilli() > now.toInstant().toEpochMilli()) {
-                    Log.d(TAG, "Alarm alert: chit=${chit.id}, time=$timeStr, " +
-                        "next fire=${candidateDateTime}, zone=$zoneId")
-                    return ChitAlert(
-                        chitId = chit.id,
-                        chitTitle = chit.title ?: "CWOC Alarm",
-                        alertType = AlertType.ALARM,
-                        triggerTimeMillis = candidateDateTime.toInstant().toEpochMilli(),
-                        alertIndex = index
-                    )
-                }
-            }
-        }
-        return null
+        val trigger = AlarmTimeCalculator.nextTriggerMillis(alertMap, zoneId) ?: return null
+        Log.d(TAG, "Alarm alert: chit=${chit.id}, time=${alertMap["time"]}, " +
+            "next fire=${java.time.Instant.ofEpochMilli(trigger)}, zone=$zoneId")
+        return ChitAlert(
+            chitId = chit.id,
+            chitTitle = chit.title ?: "CWOC Alarm",
+            alertType = AlertType.ALARM,
+            triggerTimeMillis = trigger,
+            alertIndex = index
+        )
     }
 
     /**
@@ -590,16 +550,7 @@ class NotificationSchedulerImpl @Inject constructor(
      * Also handles full names: "Monday", "Tuesday", etc.
      */
     private fun dayStringToDayOfWeek(day: String): DayOfWeek? {
-        return when (day.lowercase().take(3)) {
-            "mon" -> DayOfWeek.MONDAY
-            "tue" -> DayOfWeek.TUESDAY
-            "wed" -> DayOfWeek.WEDNESDAY
-            "thu" -> DayOfWeek.THURSDAY
-            "fri" -> DayOfWeek.FRIDAY
-            "sat" -> DayOfWeek.SATURDAY
-            "sun" -> DayOfWeek.SUNDAY
-            else -> null
-        }
+        return AlarmTimeCalculator.dayStringToDayOfWeek(day)
     }
 
     // ─── Projection-based parsing (lightweight, avoids CursorWindow overflow) ───
@@ -634,49 +585,14 @@ class NotificationSchedulerImpl @Inject constructor(
     }
 
     private fun parseAlarmAlertProj(proj: com.cwoc.app.data.local.entity.ChitAlertProjection, alertMap: Map<String, Any>, index: Int): ChitAlert? {
-        val enabled = alertMap["enabled"]
-        val isEnabled = when (enabled) {
-            is Boolean -> enabled
-            is String -> enabled.equals("true", ignoreCase = true)
-            else -> false
-        }
-        if (!isEnabled) return null
-
-        val timeStr = alertMap["time"] as? String ?: return null
-        val parts = timeStr.split(":")
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-
-        @Suppress("UNCHECKED_CAST")
-        val daysRaw = alertMap["days"] as? List<String>
-        val targetDays = if (!daysRaw.isNullOrEmpty()) {
-            daysRaw.mapNotNull { dayStringToDayOfWeek(it) }.toSet()
-        } else {
-            DayOfWeek.entries.toSet()
-        }
-        if (targetDays.isEmpty()) return null
-
-        val zoneId = getZoneId(proj.timezone)
-        val now = ZonedDateTime.now(zoneId)
-        val alarmTime = LocalTime.of(hour, minute)
-
-        for (i in 0..7) {
-            val checkDate = now.toLocalDate().plusDays(i.toLong())
-            if (targetDays.contains(checkDate.dayOfWeek)) {
-                val candidateDateTime = ZonedDateTime.of(checkDate, alarmTime, zoneId)
-                if (candidateDateTime.toInstant().toEpochMilli() > now.toInstant().toEpochMilli()) {
-                    return ChitAlert(
-                        chitId = proj.id,
-                        chitTitle = proj.title ?: "CWOC Alarm",
-                        alertType = AlertType.ALARM,
-                        triggerTimeMillis = candidateDateTime.toInstant().toEpochMilli(),
-                        alertIndex = index
-                    )
-                }
-            }
-        }
-        return null
+        val trigger = AlarmTimeCalculator.nextTriggerMillis(alertMap, getZoneId(proj.timezone)) ?: return null
+        return ChitAlert(
+            chitId = proj.id,
+            chitTitle = proj.title ?: "CWOC Alarm",
+            alertType = AlertType.ALARM,
+            triggerTimeMillis = trigger,
+            alertIndex = index
+        )
     }
 
     private fun parseNotificationAlertProj(proj: com.cwoc.app.data.local.entity.ChitAlertProjection, alertMap: Map<String, Any>, index: Int): ChitAlert? {
