@@ -164,9 +164,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Saved-state size: a bundle near the ~1 MB binder limit can fail to save,
+        // which would lose the navigation back stack on rotation
+        val sizeBytes = try {
+            val parcel = android.os.Parcel.obtain()
+            try {
+                parcel.writeBundle(outState)
+                parcel.dataSize()
+            } finally {
+                parcel.recycle()
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_ROTATE", "Couldn't measure saved state: ${e.message}", e)
+            -1
+        }
+        rotateDiag(syncEngine, "onSaveInstanceState: size=${sizeBytes}B keys=${outState.keySet()}")
+    }
+
+    override fun onDestroy() {
+        rotateDiag(syncEngine, "onDestroy: isChangingConfigurations=$isChangingConfigurations isFinishing=$isFinishing")
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        rotateDiag(
+            syncEngine,
+            "onCreate: savedInstanceState=${if (savedInstanceState == null) "null (fresh launch)" else "present keys=${savedInstanceState.keySet()}"}, " +
+                "orientation=${resources.configuration.orientation}, " +
+                "intent navigate_to=${intent?.getStringExtra("navigate_to")}, " +
+                "isAuthenticated=${authRepository.isAuthenticated()}"
+        )
 
         // Request POST_NOTIFICATIONS permission on Android 13+ (API 33+)
         // Without this, notifications are denied by default and will never appear.
@@ -215,6 +246,21 @@ class MainActivity : ComponentActivity() {
             _navigateToFlow.value = initialNavigateTo
         }
     }
+}
+
+// ── Rotation diagnostics ─────────────────────────────────────────────────
+// Rotating resets navigation to the default view. These [ROTATE] lines go to
+// logcat and the server client log (/api/client-log, fetched by fetch-logs.sh)
+// so the reset can be traced: activity recreation, saved-state size, which of
+// the three NavHost call sites is active, every route change, and the
+// landing-view / navigate_to decisions. Keep until told to remove.
+private val rotateDiagScope = kotlinx.coroutines.CoroutineScope(
+    kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+)
+
+private fun rotateDiag(syncEngine: SyncEngine, message: String) {
+    android.util.Log.d("CWOC_ROTATE", message)
+    rotateDiagScope.launch { syncEngine.reportLog("[ROTATE] $message", "info") }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -284,7 +330,21 @@ private fun CwocApp(
     var landingViewApplied by rememberSaveable { mutableStateOf(false) }
 
     // Apply landing view from settings on first load
+    LaunchedEffect(Unit) {
+        rotateDiag(
+            syncEngine,
+            "CwocApp composed: restored selectedTab=${selectedTab.name}, landingViewApplied=$landingViewApplied, " +
+                "currentRoute=$currentRoute, isAuthenticated=${authRepository.isAuthenticated()}"
+        )
+    }
+
     LaunchedEffect(currentSettings?.landingView, currentSettings?.defaultView) {
+        rotateDiag(
+            syncEngine,
+            "Landing-view effect: landingViewApplied=$landingViewApplied, settingsLoaded=${currentSettings != null}, " +
+                "landingView=${currentSettings?.landingView}, defaultView=${currentSettings?.defaultView}, " +
+                "selectedTab=${selectedTab.name}, currentRoute=$currentRoute"
+        )
         if (!landingViewApplied && currentSettings != null) {
             val landingView = currentSettings?.landingView ?: currentSettings?.defaultView ?: "Calendar"
             val resolvedView = if (landingView == "Last Viewed") {
@@ -306,6 +366,11 @@ private fun CwocApp(
                 "Indicators" -> CCaptnTab.Indicators
                 else -> CCaptnTab.Calendar
             }
+            rotateDiag(
+                syncEngine,
+                "Landing-view: resolved=$resolvedView target=${targetTab.name} selectedTab=${selectedTab.name} " +
+                    "→ ${if (targetTab != selectedTab) "NAVIGATING (popUpTo start inclusive)" else "no navigation"}"
+            )
             if (targetTab != selectedTab) {
                 selectedTab = targetTab
                 try {
@@ -314,8 +379,9 @@ private fun CwocApp(
                             inclusive = true
                         }
                     }
-                } catch (_: IllegalStateException) {
+                } catch (e: IllegalStateException) {
                     // Nav graph not ready yet — will apply on next recomposition
+                    rotateDiag(syncEngine, "Landing-view navigate failed (graph not ready): ${e.message}")
                 }
             }
             landingViewApplied = true
@@ -369,6 +435,9 @@ private fun CwocApp(
     val navigateToValue by navigateToFlow.collectAsState()
     LaunchedEffect(navigateToValue) {
         val navigateTo = navigateToValue
+        if (navigateTo != null) {
+            rotateDiag(syncEngine, "navigate_to received: $navigateTo (currentRoute=$currentRoute)")
+        }
         if (navigateTo != null && authRepository.isAuthenticated()) {
             // Reset the flow so it doesn't re-trigger
             onNavigateConsumed()
@@ -405,6 +474,15 @@ private fun CwocApp(
         if (currentRoute != null && currentRoute != Screen.Login.route) {
             SyncWorker.enqueue(context)
         }
+    }
+
+    // Every route change, with the entry below it on the back stack
+    LaunchedEffect(currentRoute) {
+        rotateDiag(
+            syncEngine,
+            "Route: $currentRoute (previous on stack=${navController.previousBackStackEntry?.destination?.route}, " +
+                "args=${navBackStackEntry?.arguments?.keySet()?.joinToString { k -> "$k=${navBackStackEntry?.arguments?.get(k)}" }})"
+        )
     }
 
     // Sync selectedTab with current navigation route
@@ -472,6 +550,15 @@ private fun CwocApp(
         Screen.Contacts.route
     )
     val showNavChrome = currentRoute != null && currentRoute in cCaptnRoutes
+    // Three separate NavHost call sites (splash / chrome / full-screen); log switches
+    val navHostSite = when {
+        currentRoute == null && isAuthenticated -> "splash"
+        showNavChrome -> "chrome"
+        else -> "full-screen"
+    }
+    LaunchedEffect(navHostSite) {
+        rotateDiag(syncEngine, "NavHost call site: $navHostSite (currentRoute=$currentRoute)")
+    }
 
     CwocTheme {
         if (currentRoute == null && isAuthenticated) {

@@ -1,4 +1,6 @@
 # Release Notes — 2026-12-13
+## cwoc_app-20261213_2149
+Added `[ROTATE]` diagnostics to the client log (activity recreation, saved-state size, active NavHost, route changes, landing-view and navigate_to decisions) to trace why rotating still returns to the default view.
 ## cwoc_server-20261213_2137
 Removed the duplicated web alarm code: `shared-alarms.js` is now the only alarm system (the copy in `shared.js` and the unused one in `main-alerts.js` are gone). The "delete chit after dismissal" alarm option and the "delete past alarm chits" chit option, which only existed in the unused copy, now work. Creating, editing, or deleting an independent alert now broadcasts `standalone_alerts_changed` so the Android app picks it up right away.
 ## cwoc_app-20261213_2137
