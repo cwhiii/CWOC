@@ -872,19 +872,9 @@ function filterChits(tab) {
   // Update URL hash to reflect current tab + mode (enables bookmarking/pinning)
   _updateUrlHash();
 
-  // Restore saved sort preference for this tab
-  if (typeof getSortPreference === 'function') {
-    var pref = getSortPreference(tab);
-    if (pref && pref.field) {
-      currentSortField = pref.field;
-      currentSortDir = pref.dir || 'asc';
-    } else {
-      currentSortField = null;
-      currentSortDir = 'asc';
-    }
-    var sortSel = document.getElementById('sort-select');
-    if (sortSel) sortSel.value = currentSortField || '';
-    _updateSortUI();
+  // Restore saved sort preference for this tab (or the Independent alerts context)
+  if (typeof _restoreSortForContext === 'function') {
+    _restoreSortForContext();
   }
 
   // Update mobile Views button to show current tab name

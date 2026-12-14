@@ -16,7 +16,9 @@ enum class SortField {
     STATUS,
     MANUAL,
     RANDOM,
-    UPCOMING
+    UPCOMING,
+    /** Time of day — independent alerts board only (alarms by time, timers by duration). */
+    TIME
 }
 
 /**
@@ -38,7 +40,8 @@ data class SortState(
     /** Whether the direction toggle should be visible for this sort field. */
     val showDirectionToggle: Boolean
         get() = this.field != SortField.NONE && this.field != SortField.MANUAL &&
-                this.field != SortField.RANDOM && this.field != SortField.UPCOMING
+                this.field != SortField.RANDOM && this.field != SortField.UPCOMING &&
+                this.field != SortField.TIME
 }
 
 /**
@@ -88,8 +91,8 @@ object SortEngine {
         field: SortField,
         direction: SortDirection
     ): List<ChitEntity> {
-        if (field == SortField.NONE || field == SortField.MANUAL) {
-            // Preserve existing order but pins to top
+        if (field == SortField.NONE || field == SortField.MANUAL || field == SortField.TIME) {
+            // Preserve existing order but pins to top (TIME has no meaning for chit lists)
             val pinned = chits.filter { it.pinned }
             val unpinned = chits.filter { !it.pinned }
             return pinned + unpinned
@@ -161,7 +164,7 @@ object SortEngine {
             SortField.MODIFIED_DATE -> compareNullableStrings(a.modifiedDatetime, b.modifiedDatetime)
             SortField.PRIORITY -> compareByOrdinal(a.priority, b.priority, PRIORITY_ORDINAL)
             SortField.STATUS -> compareByOrdinal(a.status, b.status, STATUS_ORDINAL)
-            SortField.NONE, SortField.MANUAL, SortField.RANDOM, SortField.UPCOMING -> 0
+            SortField.NONE, SortField.MANUAL, SortField.RANDOM, SortField.UPCOMING, SortField.TIME -> 0
         }
     }
 

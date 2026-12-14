@@ -19,7 +19,11 @@ When any filter is active, a "✕ Clear All" button appears. If the current tab 
 
 ## Sorting
 
-The Order section in the sidebar provides sort options: Title, Start Date, Due Date, Updated, Created, Status, Manual (drag-to-reorder), Random/Shuffle, and Upcoming (due soon first, completed at bottom). Click the ▲/▼ button to toggle ascending/descending.
+The Order section in the sidebar provides sort options: Title, Start Date, Due Date, Updated, Created, Status, Manual (drag-to-reorder), Random/Shuffle, and Upcoming (due soon first, completed at bottom). Click the ▲/▼ button to toggle ascending/descending. Each view remembers its own sort, and your choice (plus any manual drag order) is saved to your account, so it is the same on desktop, mobile, and the Android app.
+
+**Independent alerts:** In the [Alerts view](/frontend/html/help.html#views) in Independent mode, the Order dropdown has just two options:
+- **Manual** — drag cards to reorder each column (Alarms, Timers, Stopwatches). On mobile and in the app, long-press a card and drag.
+- **Time** — alarms run from earliest to latest in the day (00:00 → 23:59), ignoring which days they repeat; alarms at the same time sort by name. Timers sort shortest to longest. Stopwatches have no time, so they keep their manual order and stay draggable.
 
 ---
 

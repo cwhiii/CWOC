@@ -341,7 +341,7 @@ SQLite FTS5 full-text search index over `title`, `note`, `email_body_text`, and 
 
 ### Migrations
 
-Migrations run inline at startup in `backend/main.py` (calling functions from `backend/migrations.py`) using `ALTER TABLE` statements. Each migration checks if the column already exists before adding it. No migration framework — just sequential function calls at module load time. Email-related migrations include `migrate_add_email_fields` (14 email columns), `migrate_add_attachments`, `migrate_add_email_body_html`, and `migrate_add_fts5` (FTS5 virtual table with sync triggers).
+Migrations run inline at startup in `backend/main.py` (calling functions from `backend/migrations.py`) using `ALTER TABLE` statements. No migration framework — just sequential function calls at module load time. One-off migrations are wrapped in `run_once(...)`: the `schema_migrations` table records each completed migration by name, so it runs once and is skipped on every later boot (a fresh install still runs them all, in order). New migrations should be added as `run_once(migrate_xxx)`. Only a few calls intentionally run every boot: `init_db()` / `init_contacts_table()` (base tables), `migrate_tags_to_id_system()` (importers still write tag names), and the sync guards `migrate_add_sync_version_triggers()` / `migrate_repair_sync_state()`. Per-user conversions use a per-user ledger name, e.g. `migrate_health_data_to_uuids:{user_id}`. Email-related migrations include `migrate_add_email_fields` (14 email columns), `migrate_add_attachments`, `migrate_add_email_body_html`, and `migrate_add_fts5` (FTS5 virtual table with sync triggers).
 
 ### Auto-Generated System Tags
 

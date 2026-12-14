@@ -86,6 +86,58 @@ function _initDashboardSidebar() {
 
 /* ── Sort UI ─────────────────────────────────────────────────────────────── */
 
+// ── Sort context ────────────────────────────────────────────────────────────
+// Each view saves its own sort preference under a key. The Alarms tab in
+// Independent mode is its own context ("Alarms_independent") and its Order
+// dropdown offers only Manual and Time — the same key and options as the app.
+var _INDEPENDENT_SORT_KEY = 'Alarms_independent';
+var _fullSortOptionsHtml = null; // cached default <option> list from the sidebar
+
+/** True when the Alarms tab is showing the Independent alerts board. */
+function _isIndependentAlertsView() {
+  return currentTab === 'Alarms' && typeof _alarmsViewMode !== 'undefined' && _alarmsViewMode === 'independent';
+}
+
+/** Key the current view's sort preference is saved under. */
+function _sortPrefKey() {
+  return _isIndependentAlertsView() ? _INDEPENDENT_SORT_KEY : currentTab;
+}
+
+/**
+ * Show the right options in the Order dropdown for the current view, and make
+ * sure the current sort field is one of them (Independent: Manual or Time,
+ * defaulting to Manual).
+ */
+function _applySortOptionsForContext() {
+  var sel = document.getElementById('sort-select');
+  if (!sel) return;
+  if (_fullSortOptionsHtml === null) _fullSortOptionsHtml = sel.innerHTML;
+  if (_isIndependentAlertsView()) {
+    if (sel.dataset.context !== 'independent') {
+      sel.innerHTML = '<option value="manual">Manual</option><option value="time">Time</option>';
+      sel.dataset.context = 'independent';
+    }
+    if (currentSortField !== 'manual' && currentSortField !== 'time') {
+      currentSortField = 'manual';
+      currentSortDir = 'asc';
+    }
+  } else if (sel.dataset.context === 'independent') {
+    sel.innerHTML = _fullSortOptionsHtml;
+    sel.dataset.context = '';
+  }
+  sel.value = currentSortField || '';
+  _updateSortUI();
+}
+
+/** Load the saved sort for the current view (or its default) into the sidebar. */
+function _restoreSortForContext() {
+  var pref = (typeof getSortPreference === 'function') ? getSortPreference(_sortPrefKey()) : null;
+  currentSortField = (pref && pref.field) ? pref.field : null;
+  currentSortDir = (pref && pref.dir) ? pref.dir : 'asc';
+  console.log('[Sort] Restore context=' + _sortPrefKey() + ' field=' + currentSortField + ' dir=' + currentSortDir);
+  _applySortOptionsForContext();
+}
+
 function onSortSelectChange() {
   var sel = document.getElementById('sort-select');
   currentSortField = sel ? sel.value || null : null;
@@ -95,7 +147,7 @@ function onSortSelectChange() {
   if (typeof _updateClearAllButton === 'function') _updateClearAllButton();
   // Persist sort preference for this tab
   if (typeof saveSortPreference === 'function') {
-    saveSortPreference(currentTab, currentSortField || '', currentSortDir);
+    saveSortPreference(_sortPrefKey(), currentSortField || '', currentSortDir);
   }
 }
 
@@ -106,14 +158,14 @@ function toggleSortDir() {
   if (typeof _updateClearAllButton === 'function') _updateClearAllButton();
   // Persist sort preference for this tab
   if (typeof saveSortPreference === 'function') {
-    saveSortPreference(currentTab, currentSortField || '', currentSortDir);
+    saveSortPreference(_sortPrefKey(), currentSortField || '', currentSortDir);
   }
 }
 
 function _updateSortUI() {
   var dirBtn = document.getElementById('sort-dir-btn');
   if (!dirBtn) return;
-  if (currentSortField && currentSortField !== 'manual' && currentSortField !== 'random' && currentSortField !== 'upcoming') {
+  if (currentSortField && currentSortField !== 'manual' && currentSortField !== 'random' && currentSortField !== 'upcoming' && currentSortField !== 'time') {
     dirBtn.style.display = '';
     dirBtn.textContent = currentSortDir === 'asc' ? '▲' : '▼';
     dirBtn.title = currentSortDir === 'asc' ? 'Ascending — click to reverse' : 'Descending — click to reverse';
@@ -198,7 +250,7 @@ function _clearAllFilters() {
   onFilterChange();
   // Persist sort preference for this tab
   if (typeof saveSortPreference === 'function') {
-    saveSortPreference(currentTab, currentSortField || '', currentSortDir || 'asc');
+    saveSortPreference(_sortPrefKey(), currentSortField || '', currentSortDir || 'asc');
   }
 }
 
@@ -317,17 +369,21 @@ function _applyFilterStateToSidebar(state) {
   var swm = document.getElementById('filter-shared-with-me'); if (swm) swm.checked = d.sharedWithMe !== undefined ? d.sharedWithMe : false;
   var sbm = document.getElementById('filter-shared-by-me'); if (sbm) sbm.checked = d.sharedByMe !== undefined ? d.sharedByMe : false;
 
-  // ── Sort ──
-  if (state.sort && state.sort.field) {
-    currentSortField = state.sort.field;
-    currentSortDir = state.sort.dir || 'asc';
+  // ── Sort ── (the Independent alerts board keeps its own Manual/Time sort)
+  if (_isIndependentAlertsView()) {
+    _restoreSortForContext();
   } else {
-    currentSortField = null;
-    currentSortDir = 'asc';
+    if (state.sort && state.sort.field) {
+      currentSortField = state.sort.field;
+      currentSortDir = state.sort.dir || 'asc';
+    } else {
+      currentSortField = null;
+      currentSortDir = 'asc';
+    }
+    var sortSel = document.getElementById('sort-select');
+    if (sortSel) sortSel.value = currentSortField || '';
+    _updateSortUI();
   }
-  var sortSel = document.getElementById('sort-select');
-  if (sortSel) sortSel.value = currentSortField || '';
-  _updateSortUI();
 
   // ── Project ──
   if (state.project) {
@@ -483,6 +539,12 @@ function _filterFocusSearch() {
 }
 
 function _pickSort(field) {
+  // The Independent alerts board only offers Manual / Time
+  if (_isIndependentAlertsView() && field !== 'manual' && field !== 'time') {
+    console.log('[Sort] Hotkey sort "' + field + '" not available on the Independent board — ignored');
+    _exitHotkeyMode();
+    return;
+  }
   currentSortField = field;
   currentSortDir = 'asc';
   var sel = document.getElementById('sort-select');
@@ -492,7 +554,7 @@ function _pickSort(field) {
   _exitHotkeyMode();
   // Persist sort preference for this tab
   if (typeof saveSortPreference === 'function') {
-    saveSortPreference(currentTab, currentSortField || '', currentSortDir);
+    saveSortPreference(_sortPrefKey(), currentSortField || '', currentSortDir);
   }
 }
 

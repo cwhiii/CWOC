@@ -51,7 +51,18 @@ private fun SortField.displayLabel(): String = when (this) {
     SortField.RANDOM -> "Random / Shuffle"
     SortField.UPCOMING -> "Upcoming (Due Soon)"
     SortField.PRIORITY -> "Priority"
+    SortField.TIME -> "Time"
 }
+
+/** Options shown in the sidebar Order dropdown — same set and order as the web sidebar. */
+val DEFAULT_SORT_FIELDS: List<SortField> = listOf(
+    SortField.NONE, SortField.TITLE, SortField.START_DATE, SortField.DUE_DATE,
+    SortField.MODIFIED_DATE, SortField.CREATED_DATE, SortField.STATUS,
+    SortField.MANUAL, SortField.RANDOM, SortField.UPCOMING
+)
+
+/** Options for the Alarms tab in Independent mode (matches web). */
+val INDEPENDENT_ALERT_SORT_FIELDS: List<SortField> = listOf(SortField.MANUAL, SortField.TIME)
 
 /**
  * Sort panel composable embedded in the SidebarContent.
@@ -62,13 +73,15 @@ private fun SortField.displayLabel(): String = when (this) {
  *
  * @param sortState The current sort state (field + direction).
  * @param onSortStateChanged Callback invoked when the user changes the sort field or direction.
+ * @param availableFields Which options to offer (defaults to the web sidebar's list).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SortPanel(
     sortState: SortState,
     onSortStateChanged: (SortState) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    availableFields: List<SortField> = DEFAULT_SORT_FIELDS
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -112,7 +125,7 @@ fun SortPanel(
                         .background(CwocDialogDefaults.containerColor)
                         .border(1.dp, CwocOutline, RoundedCornerShape(4.dp))
                 ) {
-                    SortField.entries.forEach { field ->
+                    availableFields.forEach { field ->
                         DropdownMenuItem(
                             text = { Text(field.displayLabel()) },
                             onClick = {

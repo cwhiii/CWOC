@@ -96,7 +96,8 @@ fun AlertsScreen(
                 )
                 "independent" -> IndependentAlertsBoard(
                     viewModel = viewModel,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    filterSortViewModel = filterSortViewModel
                 )
                 "notifications" -> NotificationsView(
                     viewModel = viewModel,

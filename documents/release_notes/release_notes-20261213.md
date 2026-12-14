@@ -1,5 +1,17 @@
 # Release Notes — 2026-12-13
 
+## cwoc_server-20261213_2055
+Independent alerts can be ordered by Manual or Time from the sidebar Order dropdown (the only two options in that view). Time puts alarms in order from earliest to latest in the day, ignoring repeat days, and timers from shortest to longest; stopwatches keep their manual order. Manual drag orders are now saved to your account instead of per browser (the old browser order is copied up once), so they match on desktop, mobile, and the app.
+
+## cwoc_app-20261213_2055
+App sorting now works the way it does on web: the sidebar has the Order dropdown (same options as web), each view loads and saves its own sort, and choices sync with the server. Previously the dropdown was never shown and the app never told the sort system which view was open, so sorts and drag orders were not saved. The independent alerts board gets the Manual / Time dropdown, long-press drag-to-reorder for each column in Manual mode, and the same Time ordering as web.
+
+## cwoc_app-20261213_2042
+Independent alarm cards are much more compact: time, name, On/Off and delete now sit on one row, the days are a single row of small tappable letter buttons (replacing a label plus checkbox per day), card padding is tighter, and the gap between cards on the independent alerts board dropped from 16dp to 6dp.
+
+## cwoc_server-20261213_1408
+Startup migrations now run once instead of on every boot. A new `schema_migrations` table records each completed migration, and 98 one-off migrations (plus the sent-email Drafts tag cleanup and the per-user health-data conversion) are skipped once done. This stops several that were redoing real work on every restart: re-creating and dropping the old users table (and its default admin row), re-seeding extended colors you had deleted, resetting auto-bundles, and rescanning every chit's health data. Only base-table creation, the tag name→ID conversion (importers still write names), and the sync counter guards still run each boot.
+
 ## cwoc_server-20261213_1402
 Rows created without a sync version (ICS, Keep, Google Tasks and JSON imports, vCard/CSV contact import, Home Assistant, the rules engine, and new settings rows — about 19 insert paths) now get one immediately via a database trigger on chits, contacts and settings, so they reach the phone on the next sync instead of after the next server restart. Also stopped the chits table being rebuilt on every startup: one migration added the unused `hide_when_instance_done` column and a later one removed it again by copying the whole table.
 

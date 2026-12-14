@@ -5092,3 +5092,84 @@ def migrate_repair_sync_state():
         logger.error(f"Error in migrate_repair_sync_state: {str(e)}")
     finally:
         conn.close()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Run-once tracking — each one-off migration runs once, ever
+# ═══════════════════════════════════════════════════════════════════════════
+def _schema_migrations_conn():
+    """Open the DB and make sure the schema_migrations ledger exists."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            name TEXT PRIMARY KEY,
+            applied_datetime TEXT NOT NULL
+        )
+    """)
+    conn.commit()
+    return conn
+
+
+def run_once(migration, name=None):
+    """Run a one-off migration unless the ledger says it already ran.
+
+    Startup used to call all ~100 migrations on every boot. Most were cheap
+    existence checks, but several redid real work each time (rebuilding the
+    whole chits table, re-creating and dropping the old users table,
+    re-seeding deleted colors, rescanning every chit). Recording completions
+    means each runs once; a fresh install still runs them all in order.
+
+    Note: many migrations catch and log their own errors instead of raising.
+    Those are recorded as done even if they logged an error. Migrations that
+    raise are not recorded, so they retry on the next boot (and the error is
+    re-raised, matching the previous behavior).
+    """
+    from datetime import datetime
+    key = name or migration.__name__
+    conn = _schema_migrations_conn()
+    try:
+        if conn.execute("SELECT 1 FROM schema_migrations WHERE name = ?", (key,)).fetchone():
+            return
+    finally:
+        conn.close()
+    migration()
+    conn = _schema_migrations_conn()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (name, applied_datetime) VALUES (?, ?)",
+            (key, datetime.utcnow().isoformat() + "Z"),
+        )
+        conn.commit()
+        logger.info(f"Migration recorded as done: {key}")
+    finally:
+        conn.close()
+
+
+def migrate_fix_sent_email_draft_tags():
+    """Replace a stale CWOC_System/Email/Drafts tag with Sent on sent emails.
+
+    Moved here from inline code in main.py. The send path now swaps the folder
+    tag itself, so this only needs to repair old rows once.
+    """
+    import json as _json
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, tags FROM chits WHERE email_status = 'sent' AND tags LIKE '%Email/Drafts%'")
+        rows = cursor.fetchall()
+        for chit_id, tags_raw in rows:
+            try:
+                tag_list = _json.loads(tags_raw) if tags_raw else []
+            except Exception:
+                continue
+            new_tags = [t for t in tag_list if t != 'CWOC_System/Email/Drafts']
+            if 'CWOC_System/Email/Sent' not in new_tags:
+                new_tags.append('CWOC_System/Email/Sent')
+            cursor.execute("UPDATE chits SET tags = ? WHERE id = ?", (_json.dumps(new_tags), chit_id))
+        conn.commit()
+        if rows:
+            logger.info(f"Cleaned up {len(rows)} sent email(s) with stale Drafts tag")
+    except Exception as e:
+        logger.warning(f"Email tag cleanup failed: {e}")
+    finally:
+        conn.close()

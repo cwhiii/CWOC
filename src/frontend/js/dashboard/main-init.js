@@ -385,7 +385,7 @@ function _restoreUIState() {
 
     // If no sort field was restored from session state, try backend preference
     if (!currentSortField && typeof getSortPreference === 'function') {
-      var pref = getSortPreference(currentTab);
+      var pref = getSortPreference(_sortPrefKey());
       if (pref && pref.field) {
         currentSortField = pref.field;
         currentSortDir = pref.dir || 'asc';
@@ -393,6 +393,8 @@ function _restoreUIState() {
         _updateSortUI();
       }
     }
+    // Show the right Order options for this view (Independent alerts: Manual / Time)
+    _applySortOptionsForContext();
 
     // If we have full state from editor return, also restore filters/search/toggles
     if (state) {
@@ -543,9 +545,12 @@ function _waitForSortPrefs() {
  * Called after sort prefs have loaded to ensure the first render uses the correct sort.
  */
 function _applySortPrefForCurrentTab() {
-  if (currentSortField) return; // Already set (e.g., from session restore)
   if (typeof getSortPreference !== 'function') return;
-  var pref = getSortPreference(currentTab);
+  // The Independent alerts board defaults to Manual before prefs load, so always
+  // re-read its saved choice once prefs arrive.
+  if (_isIndependentAlertsView()) { _restoreSortForContext(); return; }
+  if (currentSortField) return; // Already set (e.g., from session restore)
+  var pref = getSortPreference(_sortPrefKey());
   if (pref && pref.field) {
     currentSortField = pref.field;
     currentSortDir = pref.dir || 'asc';
@@ -553,6 +558,7 @@ function _applySortPrefForCurrentTab() {
     if (sortSel) sortSel.value = currentSortField;
     _updateSortUI();
   }
+  _applySortOptionsForContext();
 }
 
 /* ── Targeted Sync Updates ───────────────────────────────────────────────── */

@@ -415,6 +415,19 @@ private fun CwocApp(
         }
     }
 
+    // Tell the shared sort state which view is showing so each view loads and
+    // saves its own sort (matching web). The Alarms tab in Independent mode is
+    // its own sort context with only Manual / Time.
+    LaunchedEffect(currentRoute, sidebarState.alarmsViewMode) {
+        val matchingTab = CCaptnTab.entries.find { it.route == currentRoute } ?: return@LaunchedEffect
+        val sortContext = if (matchingTab == CCaptnTab.Alarms && sidebarState.alarmsViewMode == "independent") {
+            FilterSortViewModel.ALARMS_INDEPENDENT_ROUTE
+        } else {
+            matchingTab.route
+        }
+        filterSortViewModel.onTabChanged(sortContext)
+    }
+
     // ── Network fallback toast notifications (once per session) ──────────
     var fallbackToastShown by remember { mutableStateOf(false) }
     val currentIsFallback by networkFallbackState.isFallback.collectAsState()
@@ -506,8 +519,21 @@ private fun CwocApp(
                         drawerContainerColor = Color(0xFFFDF5E6) // Parchment light
                     ) {
                     val currentFilterState by filterSortViewModel.filterState.collectAsState()
+                    val currentSortState by filterSortViewModel.sortState.collectAsState()
+                    val isIndependentAlerts = selectedTab == CCaptnTab.Alarms && sidebarState.alarmsViewMode == "independent"
                     SidebarContent(
                         selectedTab = selectedTab,
+                        sortContent = {
+                            com.cwoc.app.ui.navigation.SortPanel(
+                                sortState = currentSortState,
+                                onSortStateChanged = { filterSortViewModel.updateSort(it) },
+                                availableFields = if (isIndependentAlerts) {
+                                    com.cwoc.app.ui.navigation.INDEPENDENT_ALERT_SORT_FIELDS
+                                } else {
+                                    com.cwoc.app.ui.navigation.DEFAULT_SORT_FIELDS
+                                }
+                            )
+                        },
                         onNavigate = { screen ->
                             android.util.Log.d("PERF", "[NAV] *** Tab navigate START → ${screen.route} (from sidebar) ***")
                             navController.navigate(screen.route) {

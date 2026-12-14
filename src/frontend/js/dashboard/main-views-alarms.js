@@ -31,6 +31,8 @@ function _setAlarmsMode(mode) {
   if (indBtn) { indBtn.style.background = mode === 'independent' ? 'ivory' : ''; indBtn.style.color = mode === 'independent' ? '#3b1f0a' : ''; }
   if (notifBtn) { notifBtn.style.background = mode === 'notifications' ? 'ivory' : ''; notifBtn.style.color = mode === 'notifications' ? '#3b1f0a' : ''; }
   if (remBtn) { remBtn.style.background = mode === 'reminders' ? 'ivory' : ''; remBtn.style.color = mode === 'reminders' ? '#3b1f0a' : ''; }
+  // Entering/leaving the Independent board switches the sort context and options
+  if (typeof _restoreSortForContext === 'function') _restoreSortForContext();
   if (mode === 'independent') {
     _fetchIndependentAlerts().then(() => displayChits());
   } else {
@@ -240,21 +242,10 @@ function _displayIndependentAlertsBoard() {
     colHeader.appendChild(addBtn);
     col.appendChild(colHeader);
 
-    // Cards for this type — apply saved order from localStorage
-    var items = _independentAlerts.filter(a => a._type === typeInfo.key);
-    var savedOrderKey = 'cwoc_sa_order_' + typeInfo.key;
-    try {
-      var savedOrder = JSON.parse(localStorage.getItem(savedOrderKey));
-      if (Array.isArray(savedOrder) && savedOrder.length > 0) {
-        items.sort(function (a, b) {
-          var ai = savedOrder.indexOf(String(a.id));
-          var bi = savedOrder.indexOf(String(b.id));
-          if (ai === -1) ai = savedOrder.length;
-          if (bi === -1) bi = savedOrder.length;
-          return ai - bi;
-        });
-      }
-    } catch (e) { /* ignore bad localStorage data */ }
+    // Cards for this type, ordered by the sidebar Order dropdown (Manual / Time).
+    // Stopwatches have no time, so they stay manual (and draggable) in Time mode.
+    var items = _orderIndependentColumn(typeInfo.key, _independentAlerts.filter(a => a._type === typeInfo.key));
+    var dragEnabled = !_independentTimeMode() || typeInfo.key === 'stopwatch';
 
     if (items.length === 0) {
       const empty = document.createElement("div");
@@ -265,10 +256,11 @@ function _displayIndependentAlertsBoard() {
       items.forEach(alert => {
         const data = alert.data || alert;
         var card = _buildIndependentCard(alert.id, typeInfo.key, data);
-        card.draggable = true;
+        card.draggable = dragEnabled;
         col.appendChild(card);
       });
 
+      if (dragEnabled) {
       // ── HTML5 drag events for desktop parity ─────────────────────────
       var _html5DraggedCard = null;
       col.addEventListener('dragstart', function (e) {
@@ -319,7 +311,7 @@ function _displayIndependentAlertsBoard() {
         }
         // Save new order to localStorage
         var ids = Array.from(col.querySelectorAll('.sa-card[data-alert-id]')).map(function (c) { return c.dataset.alertId; });
-        try { localStorage.setItem(savedOrderKey, JSON.stringify(ids)); } catch (e) {}
+        _saveIndependentOrder(typeInfo.key, ids);
         _html5DraggedCard.classList.remove('cwoc-dragging');
         _html5DraggedCard = null;
       });
@@ -382,18 +374,96 @@ function _displayIndependentAlertsBoard() {
 
               // Save new order to localStorage
               var ids = Array.from(col.querySelectorAll('.sa-card[data-alert-id]')).map(function (c) { return c.dataset.alertId; });
-              try { localStorage.setItem(savedOrderKey, JSON.stringify(ids)); } catch (e) {}
+              _saveIndependentOrder(typeInfo.key, ids);
               _saDraggedCard = null;
             },
           });
         });
       }
+      } // end if (dragEnabled)
     }
 
     wrapper.appendChild(col);
   });
 
   chitList.appendChild(wrapper);
+}
+
+// ── Independent board ordering ──────────────────────────────────────────────
+// Manual orders are saved on the server (shared with mobile and the app) under
+// "sa_alarm", "sa_timer", "sa_stopwatch". Time mode: alarms by time of day
+// (ignoring repeat days, ties by name), timers by duration (shortest first).
+
+/** True when the sidebar Order dropdown is set to Time for the Independent board. */
+function _independentTimeMode() {
+  return currentSortField === 'time';
+}
+
+function _saOrderKey(type) { return 'sa_' + type; }
+
+/** Alarm time as minutes after midnight; missing/bad times sort last. */
+function _saAlarmMinutes(alert) {
+  var t = (alert.data || alert).time;
+  if (typeof t !== 'string' || t.indexOf(':') === -1) return Infinity;
+  var parts = t.split(':');
+  var h = parseInt(parts[0], 10), m = parseInt(parts[1], 10) || 0;
+  return isNaN(h) ? Infinity : h * 60 + m;
+}
+
+function _saNameKey(alert) {
+  return String((alert.data || alert).name || alert.name || '').toLowerCase();
+}
+
+/** Return one column's alerts in display order. */
+function _orderIndependentColumn(type, items) {
+  if (_independentTimeMode() && type === 'alarm') {
+    return items.slice().sort(function (a, b) {
+      return (_saAlarmMinutes(a) - _saAlarmMinutes(b)) || _saNameKey(a).localeCompare(_saNameKey(b));
+    });
+  }
+  if (_independentTimeMode() && type === 'timer') {
+    var secs = function (a) { var v = (a.data || a).totalSeconds; return typeof v === 'number' ? v : Infinity; };
+    return items.slice().sort(function (a, b) {
+      return (secs(a) - secs(b)) || _saNameKey(a).localeCompare(_saNameKey(b));
+    });
+  }
+  var order = _independentManualOrder(type);
+  if (order.length === 0) return items;
+  var pos = {};
+  order.forEach(function (id, i) { pos[String(id)] = i; });
+  return items.slice().sort(function (a, b) {
+    var pa = pos[String(a.id)] !== undefined ? pos[String(a.id)] : Infinity;
+    var pb = pos[String(b.id)] !== undefined ? pos[String(b.id)] : Infinity;
+    return pa - pb;
+  });
+}
+
+/**
+ * Manual order for a column from the server-synced store. If only the old
+ * per-browser order exists, copy it up once so it isn't lost.
+ */
+function _independentManualOrder(type) {
+  var order = (typeof getManualOrder === 'function') ? getManualOrder(_saOrderKey(type)) : [];
+  if (order.length > 0) return order;
+  var legacyKey = 'cwoc_sa_order_' + type;
+  try {
+    var legacy = JSON.parse(localStorage.getItem(legacyKey));
+    if (Array.isArray(legacy) && legacy.length > 0) {
+      console.log('[IndependentSort] Migrating per-browser order to server: ' + type + ' (' + legacy.length + ')');
+      _saveIndependentOrder(type, legacy.map(String));
+      localStorage.removeItem(legacyKey);
+      return legacy.map(String);
+    }
+  } catch (e) {
+    console.error('[IndependentSort] Bad legacy order for ' + type + ':', e);
+  }
+  return [];
+}
+
+/** Save a column's manual order (localStorage for instant UI + server for all devices). */
+function _saveIndependentOrder(type, ids) {
+  console.log('[IndependentSort] Save order ' + _saOrderKey(type) + ': ' + ids.length + ' ids');
+  if (typeof saveManualOrder === 'function') saveManualOrder(_saOrderKey(type), ids);
 }
 
 function _addIndependentAlert(type) {

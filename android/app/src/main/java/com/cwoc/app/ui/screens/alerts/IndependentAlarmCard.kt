@@ -1,26 +1,25 @@
 package com.cwoc.app.ui.screens.alerts
 
 import android.app.TimePickerDialog
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,197 +115,145 @@ fun IndependentAlarmCard(
     // Content opacity based on enabled state
     val contentAlpha = if (enabled) 1f else DimmedAlpha
 
+    // Opens the time picker pre-set to the current alarm time.
+    val openTimePicker: () -> Unit = {
+        val parts = time.split(":")
+        val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
+        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        TimePickerDialog(
+            context,
+            { _, selectedHour, selectedMinute ->
+                val newTime = "%02d:%02d".format(selectedHour, selectedMinute)
+                // Auto-select today's day if no days selected
+                val updatedDays = if (days.isEmpty()) {
+                    val today = java.time.LocalDateTime.now().dayOfWeek
+                        .getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
+                    listOf(today)
+                } else days
+                saveAlarm(viewModel, alert.id, nameText, newTime, updatedDays, enabled)
+            },
+            hour,
+            minute,
+            timeFormat == "24hour" // Use 24h view if setting is "24hour"
+        ).show()
+    }
+
+    // Compact layout: two rows inside a tight card.
+    //   Row 1: time · name · On/Off · delete
+    //   Row 2: seven tappable day letters
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = ParchmentCardBg),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = RoundedCornerShape(8.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(6.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // ─── Row 1: Name field + Delete button ──────────────────────────
+            // ─── Row 1: Time + name + On/Off + delete ──────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TextField(
+                Text(
+                    text = displayTime,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = ParchmentBrown
+                    ),
+                    modifier = Modifier
+                        .alpha(contentAlpha)
+                        .clickable(onClick = openTimePicker)
+                )
+
+                // Name — BasicTextField avoids Material TextField's 56dp minimum height
+                BasicTextField(
                     value = nameText,
                     onValueChange = { nameText = it },
-                    placeholder = { Text("Alarm name", color = Color(0xFF8B7355)) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = ParchmentBrown,
+                        fontSize = 15.sp
+                    ),
+                    cursorBrush = SolidColor(ParchmentBrown),
                     modifier = Modifier
                         .weight(1f)
                         .alpha(contentAlpha)
                         .onFocusChanged { focusState ->
-                            if (hadFocus && !focusState.isFocused) {
+                            if (hadFocus && !focusState.isFocused && nameText != (alert.name ?: "")) {
                                 // Save on focus loss
-                                if (nameText != (alert.name ?: "")) {
-                                    saveAlarm(
-                                        viewModel = viewModel,
-                                        alertId = alert.id,
-                                        name = nameText,
-                                        time = time,
-                                        days = days,
-                                        enabled = enabled
-                                    )
-                                }
+                                saveAlarm(viewModel, alert.id, nameText, time, days, enabled)
                             }
                             hadFocus = focusState.isFocused
                         },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = ParchmentBrown
-                    ),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = ParchmentBrown,
-                        unfocusedIndicatorColor = Color(0xFFD4C4A8)
-                    )
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (nameText.isEmpty()) {
+                                Text("Alarm name", color = Color(0xFF8B7355), fontSize = 15.sp)
+                            }
+                            inner()
+                        }
+                    }
                 )
 
-                // Delete button
-                TextButton(
-                    onClick = { viewModel.deleteStandaloneAlert(alert.id) },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Text("❌", fontSize = 16.sp)
-                }
+                // On/Off pill
+                Text(
+                    text = if (enabled) "On" else "Off",
+                    color = if (enabled) EnabledGreen else DisabledGray,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (enabled) EnabledGreen.copy(alpha = 0.15f) else DisabledGray.copy(alpha = 0.15f)
+                        )
+                        .clickable { saveAlarm(viewModel, alert.id, nameText, time, days, !enabled) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+
+                // Delete
+                Text(
+                    text = "❌",
+                    fontSize = 14.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { viewModel.deleteStandaloneAlert(alert.id) }
+                        .padding(4.dp)
+                )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // ─── Row 2: Time display (tappable) ─────────────────────────────
-            Text(
-                text = displayTime,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = ParchmentBrown
-                ),
-                modifier = Modifier
-                    .alpha(contentAlpha)
-                    .clickable {
-                        // Open TimePickerDialog pre-populated with current time
-                        val parts = time.split(":")
-                        val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
-                        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
-
-                        TimePickerDialog(
-                            context,
-                            { _, selectedHour, selectedMinute ->
-                                val newTime = "%02d:%02d".format(selectedHour, selectedMinute)
-                                // Auto-select today's day if no days selected
-                                val updatedDays = if (days.isEmpty()) {
-                                    val today = java.time.LocalDateTime
-                                        .now()
-                                        .dayOfWeek
-                                        .getDisplayName(
-                                            java.time.format.TextStyle.SHORT,
-                                            java.util.Locale.ENGLISH
-                                        )
-                                    listOf(today)
-                                } else {
-                                    days
-                                }
-                                saveAlarm(
-                                    viewModel = viewModel,
-                                    alertId = alert.id,
-                                    name = nameText,
-                                    time = newTime,
-                                    days = updatedDays,
-                                    enabled = enabled
-                                )
-                            },
-                            hour,
-                            minute,
-                            timeFormat == "24hour" // Use 24h view if setting is "24hour"
-                        ).show()
-                    }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // ─── Row 3: Day-of-week checkboxes ──────────────────────────────
+            // ─── Row 2: Day toggles (tap a letter to toggle that day) ──────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(contentAlpha),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 orderedDays.forEach { day ->
                     val isSelected = days.contains(day)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) ParchmentBrown else Color.Transparent)
+                            .border(1.dp, if (isSelected) ParchmentBrown else DisabledGray, CircleShape)
+                            .clickable {
+                                val updatedDays = if (isSelected) days - day else days + day
+                                saveAlarm(viewModel, alert.id, nameText, time, updatedDays, enabled)
+                            }
                     ) {
                         Text(
-                            text = day.take(1), // Single letter: S, M, T, W, T, F, S
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) ParchmentBrown else DisabledGray,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                        )
-                        Checkbox(
-                            checked = isSelected,
-                            onCheckedChange = { checked ->
-                                val updatedDays = if (checked) {
-                                    days + day
-                                } else {
-                                    days - day
-                                }
-                                saveAlarm(
-                                    viewModel = viewModel,
-                                    alertId = alert.id,
-                                    name = nameText,
-                                    time = time,
-                                    days = updatedDays,
-                                    enabled = enabled
-                                )
-                            },
-                            modifier = Modifier.size(32.dp),
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = ParchmentBrown,
-                                uncheckedColor = DisabledGray
-                            )
+                            text = day.take(1), // S, M, T, W, T, F, S
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) ParchmentCardBg else DisabledGray
                         )
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // ─── Row 4: On/Off toggle ───────────────────────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                TextButton(
-                    onClick = {
-                        val newEnabled = !enabled
-                        saveAlarm(
-                            viewModel = viewModel,
-                            alertId = alert.id,
-                            name = nameText,
-                            time = time,
-                            days = days,
-                            enabled = newEnabled
-                        )
-                    },
-                    modifier = Modifier
-                        .background(
-                            color = if (enabled) EnabledGreen.copy(alpha = 0.15f)
-                            else DisabledGray.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                ) {
-                    Text(
-                        text = if (enabled) "On" else "Off",
-                        color = if (enabled) EnabledGreen else DisabledGray,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         }

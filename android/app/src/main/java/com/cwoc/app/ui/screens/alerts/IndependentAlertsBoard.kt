@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
@@ -29,40 +28,85 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cwoc.app.data.local.entity.StandaloneAlertEntity
 import com.cwoc.app.ui.components.CwocSectionHeading
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import com.cwoc.app.domain.sort.SortField
+import com.cwoc.app.domain.sort.SortState
+import com.cwoc.app.ui.viewmodel.FilterSortViewModel
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import androidx.compose.foundation.lazy.LazyListScope
+
+/** Manual-order keys, one per column — the same keys web uses. */
+private const val ORDER_KEY_ALARM = "sa_alarm"
+private const val ORDER_KEY_TIMER = "sa_timer"
+private const val ORDER_KEY_STOPWATCH = "sa_stopwatch"
 
 /**
  * Independent Alerts Board — displays three vertically stacked sections:
- * 🔔 Alarms, ⏱️ Timers, ⏲️ Stopwatches.
+ * 🔔 Alarms, ⏱ Timers, ⏲ Stopwatches.
  *
- * Each section has a header row with label and "+" button for creating new items,
- * and renders cards for that type or an empty state message when no items exist.
+ * Order comes from the sidebar Order dropdown (Manual or Time, the only two
+ * options in this view, shared with web via the server):
+ *   - Manual: each column uses its saved drag order; long-press a card and drag
+ *     to reorder.
+ *   - Time: alarms by time of day (00:00→23:59, ignoring repeat days), timers by
+ *     duration (shortest first); stopwatches have no time and stay in manual order.
  *
  * Validates: Requirements 3.1, 3.4, 3.5, 3.6
  */
 @Composable
 fun IndependentAlertsBoard(
     viewModel: AlertsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    filterSortViewModel: FilterSortViewModel? = null
 ) {
     val standaloneAlerts by viewModel.standaloneAlerts.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
+    val sortState = filterSortViewModel?.sortState?.collectAsState()?.value ?: SortState(field = SortField.MANUAL)
+    val ordersVersion = filterSortViewModel?.manualOrdersVersion?.collectAsState()?.value ?: 0
+    val timeMode = sortState.field == SortField.TIME
 
-    // Group alerts by type
-    val alarms = remember(standaloneAlerts) {
-        standaloneAlerts.filter { it.type == "alarm" }
+    fun ordered(type: String, key: String): List<StandaloneAlertEntity> {
+        val items = standaloneAlerts.filter { it.type == type }
+        return when {
+            timeMode && type == "alarm" -> items.sortedWith(
+                compareBy<StandaloneAlertEntity>({ alarmMinutes(it) }, { it.name.orEmpty().lowercase() })
+            )
+            timeMode && type == "timer" -> items.sortedWith(
+                compareBy<StandaloneAlertEntity>({ timerSeconds(it) }, { it.name.orEmpty().lowercase() })
+            )
+            else -> applyManualOrder(items, filterSortViewModel?.getManualOrderFor(key) ?: emptyList())
+        }
     }
-    val timers = remember(standaloneAlerts) {
-        standaloneAlerts.filter { it.type == "timer" }
-    }
-    val stopwatches = remember(standaloneAlerts) {
-        standaloneAlerts.filter { it.type == "stopwatch" }
+
+    val alarms = remember(standaloneAlerts, sortState, ordersVersion) { ordered("alarm", ORDER_KEY_ALARM) }
+    val timers = remember(standaloneAlerts, sortState, ordersVersion) { ordered("timer", ORDER_KEY_TIMER) }
+    val stopwatches = remember(standaloneAlerts, sortState, ordersVersion) { ordered("stopwatch", ORDER_KEY_STOPWATCH) }
+
+    // Persist a new order for one column.
+    val saveOrder: (String, List<StandaloneAlertEntity>, Int, Int) -> Unit = { key, list, from, to ->
+        val ids = list.map { it.id }.toMutableList()
+        ids.add(to, ids.removeAt(from))
+        android.util.Log.d("CWOC_SORT", "Independent board reorder $key: $from → $to")
+        filterSortViewModel?.saveManualOrderFor(key, ids)
     }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        // Tight gap between cards; section headers add their own 8dp spacer above.
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // ─── Error display (temporary debug) ──────────────────────────────
         if (errorMessage != null) {
@@ -77,68 +121,183 @@ fun IndependentAlertsBoard(
                 )
             }
         }
+
         // ─── Alarms Section ───────────────────────────────────────────────
         item {
-            SectionHeader(
-                label = "🔔 Alarms",
-                onAddClick = { viewModel.createAlarm() }
-            )
+            SectionHeader(label = "🔔 Alarms", onAddClick = { viewModel.createAlarm() })
         }
-        if (alarms.isEmpty()) {
-            item {
-                EmptyStateText("No independent alarms yet.")
-            }
-        } else {
-            items(alarms, key = { it.id }) { alarm ->
-                IndependentAlarmCard(
-                    alert = alarm,
-                    viewModel = viewModel
-                )
-            }
-        }
+        reorderableSection(
+            items = alarms,
+            emptyMessage = "No independent alarms yet.",
+            dragEnabled = !timeMode,
+            onReorder = { from, to -> saveOrder(ORDER_KEY_ALARM, alarms, from, to) }
+        ) { alarm -> IndependentAlarmCard(alert = alarm, viewModel = viewModel) }
 
         // ─── Timers Section ───────────────────────────────────────────────
         item {
             Spacer(modifier = Modifier.height(8.dp))
-            SectionHeader(
-                label = "⏱️ Timers",
-                onAddClick = { viewModel.createTimer() }
-            )
+            SectionHeader(label = "⏱️ Timers", onAddClick = { viewModel.createTimer() })
         }
-        if (timers.isEmpty()) {
-            item {
-                EmptyStateText("No independent timers yet.")
-            }
-        } else {
-            items(timers, key = { it.id }) { timer ->
-                IndependentTimerCard(
-                    alert = timer,
-                    viewModel = viewModel
-                )
-            }
-        }
+        reorderableSection(
+            items = timers,
+            emptyMessage = "No independent timers yet.",
+            dragEnabled = !timeMode,
+            onReorder = { from, to -> saveOrder(ORDER_KEY_TIMER, timers, from, to) }
+        ) { timer -> IndependentTimerCard(alert = timer, viewModel = viewModel) }
 
         // ─── Stopwatches Section ──────────────────────────────────────────
         item {
             Spacer(modifier = Modifier.height(8.dp))
-            SectionHeader(
-                label = "⏲️ Stopwatches",
-                onAddClick = { viewModel.createStopwatch() }
-            )
+            SectionHeader(label = "⏲️ Stopwatches", onAddClick = { viewModel.createStopwatch() })
         }
-        if (stopwatches.isEmpty()) {
-            item {
-                EmptyStateText("No independent stopwatches yet.")
-            }
-        } else {
-            items(stopwatches, key = { it.id }) { stopwatch ->
-                IndependentStopwatchCard(
-                    alert = stopwatch,
-                    viewModel = viewModel
-                )
+        // Stopwatches have no time, so they stay manual (draggable) in both modes.
+        reorderableSection(
+            items = stopwatches,
+            emptyMessage = "No independent stopwatches yet.",
+            dragEnabled = true,
+            onReorder = { from, to -> saveOrder(ORDER_KEY_STOPWATCH, stopwatches, from, to) }
+        ) { stopwatch -> IndependentStopwatchCard(alert = stopwatch, viewModel = viewModel) }
+    }
+}
+
+// ─── Drag-to-reorder within one section ─────────────────────────────────────────
+
+/**
+ * Emits one section's cards into the board's LazyColumn. When [dragEnabled],
+ * long-press a card and drag it; it swaps past a neighbour once dragged more
+ * than half that neighbour's height. [onReorder] gets (fromIndex, toIndex).
+ */
+private fun LazyListScope.reorderableSection(
+    items: List<StandaloneAlertEntity>,
+    emptyMessage: String,
+    dragEnabled: Boolean,
+    onReorder: (Int, Int) -> Unit,
+    card: @Composable (StandaloneAlertEntity) -> Unit
+) {
+    if (items.isEmpty()) {
+        item { EmptyStateText(emptyMessage) }
+        return
+    }
+    item {
+        SectionCards(items, dragEnabled, onReorder, card)
+    }
+}
+
+@Composable
+private fun SectionCards(
+    items: List<StandaloneAlertEntity>,
+    dragEnabled: Boolean,
+    onReorder: (Int, Int) -> Unit,
+    card: @Composable (StandaloneAlertEntity) -> Unit
+) {
+    val gapPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val heights = remember { mutableStateMapOf<String, Int>() }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    val currentItems by rememberUpdatedState(items)
+    val currentOnReorder by rememberUpdatedState(onReorder)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEach { entity ->
+            val isDragging = draggingId == entity.id
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { heights[entity.id] = it.size.height }
+                    .zIndex(if (isDragging) 1f else 0f)
+                    .graphicsLayer {
+                        translationY = if (isDragging) dragOffset else 0f
+                        shadowElevation = if (isDragging) 8f else 0f
+                    }
+                    .then(
+                        if (dragEnabled) Modifier.pointerInput(entity.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { draggingId = entity.id; dragOffset = 0f },
+                                onDrag = { change, amount -> change.consume(); dragOffset += amount.y },
+                                onDragEnd = {
+                                    val ids = currentItems.map { it.id }
+                                    val from = ids.indexOf(entity.id)
+                                    val to = reorderTargetIndex(ids, from, dragOffset, heights, gapPx)
+                                    draggingId = null
+                                    dragOffset = 0f
+                                    if (from >= 0 && to != from) currentOnReorder(from, to)
+                                },
+                                onDragCancel = { draggingId = null; dragOffset = 0f }
+                            )
+                        } else Modifier
+                    )
+            ) {
+                card(entity)
             }
         }
     }
+}
+
+/** Index a dragged item lands on, given how far it moved and its neighbours' heights. */
+private fun reorderTargetIndex(
+    ids: List<String>,
+    from: Int,
+    offsetPx: Float,
+    heights: Map<String, Int>,
+    gapPx: Float
+): Int {
+    if (from < 0) return from
+    var index = from
+    var remaining = offsetPx
+    if (remaining > 0) {
+        while (index < ids.lastIndex) {
+            val step = (heights[ids[index + 1]] ?: 0) + gapPx
+            if (remaining <= step / 2) break
+            remaining -= step
+            index++
+        }
+    } else {
+        while (index > 0) {
+            val step = (heights[ids[index - 1]] ?: 0) + gapPx
+            if (-remaining <= step / 2) break
+            remaining += step
+            index--
+        }
+    }
+    return index
+}
+
+// ─── Ordering helpers ───────────────────────────────────────────────────────────
+
+/** Saved ids first, in saved order; anything new keeps its incoming order after them. */
+private fun applyManualOrder(items: List<StandaloneAlertEntity>, order: List<String>): List<StandaloneAlertEntity> {
+    if (order.isEmpty()) return items
+    val position = order.withIndex().associate { (i, id) -> id to i }
+    return items.sortedBy { position[it.id] ?: Int.MAX_VALUE }
+}
+
+private val boardGson = Gson()
+
+/** Parse an alert's data JSON, handling the legacy nested {"data": {...}} shape. */
+private fun alertData(entity: StandaloneAlertEntity): Map<String, Any> {
+    return try {
+        val type = object : TypeToken<Map<String, Any>>() {}.type
+        val parsed: Map<String, Any> = boardGson.fromJson(entity.data, type) ?: emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        val nested = parsed["data"] as? Map<String, Any>
+        if (nested != null && parsed["time"] == null && parsed["totalSeconds"] == null) nested else parsed
+    } catch (e: Exception) {
+        android.util.Log.e("CWOC_SORT", "Bad alert data for ${entity.id}: ${e.message}")
+        emptyMap()
+    }
+}
+
+/** Alarm time as minutes after midnight ("HH:MM"); unparseable times sort last. */
+private fun alarmMinutes(entity: StandaloneAlertEntity): Int {
+    val parts = (alertData(entity)["time"] as? String)?.split(":") ?: return Int.MAX_VALUE
+    val h = parts.getOrNull(0)?.toIntOrNull() ?: return Int.MAX_VALUE
+    val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    return h * 60 + m
+}
+
+/** Timer length in seconds; missing values sort last. */
+private fun timerSeconds(entity: StandaloneAlertEntity): Double {
+    return (alertData(entity)["totalSeconds"] as? Number)?.toDouble() ?: Double.MAX_VALUE
 }
 
 /**

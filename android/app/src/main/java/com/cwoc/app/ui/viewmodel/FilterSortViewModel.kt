@@ -40,7 +40,17 @@ class FilterSortViewModel @Inject constructor(
     /** The currently active tab route, used for per-tab sort persistence. */
     private var currentTabRoute: String? = null
 
+    /** Bumped whenever a manual order changes (local save or server load) so lists re-read it. */
+    private val _manualOrdersVersion = MutableStateFlow(0)
+    val manualOrdersVersion: StateFlow<Int> = _manualOrdersVersion.asStateFlow()
+
     companion object {
+        /** Pseudo-route used as the sort context for the Alarms tab in Independent mode. */
+        const val ALARMS_INDEPENDENT_ROUTE = "alarms_independent"
+
+        /** Fields allowed in the independent alerts sort context. */
+        private val INDEPENDENT_FIELDS = setOf(SortField.MANUAL, SortField.TIME)
+
         /**
          * Maps web sort field names (as stored on the server) to Android SortField enum names.
          * The server stores lowercase short names set by the web frontend.
@@ -55,7 +65,8 @@ class FilterSortViewModel @Inject constructor(
             "manual" to SortField.MANUAL,
             "random" to SortField.RANDOM,
             "upcoming" to SortField.UPCOMING,
-            "priority" to SortField.PRIORITY
+            "priority" to SortField.PRIORITY,
+            "time" to SortField.TIME
         )
 
         /**
@@ -71,7 +82,8 @@ class FilterSortViewModel @Inject constructor(
             SortField.MANUAL to "manual",
             SortField.RANDOM to "random",
             SortField.UPCOMING to "upcoming",
-            SortField.PRIORITY to "priority"
+            SortField.PRIORITY to "priority",
+            SortField.TIME to "time"
         )
 
         /**
@@ -87,7 +99,9 @@ class FilterSortViewModel @Inject constructor(
             "notebook" to "Notebook",
             "indicators" to "Indicators",
             "email" to "Email",
-            "omni" to "Omni"
+            "omni" to "Omni",
+            // Alarms tab in Independent mode has its own sort (Manual / Time only)
+            ALARMS_INDEPENDENT_ROUTE to "Alarms_independent"
         )
 
         /**
@@ -111,8 +125,11 @@ class FilterSortViewModel @Inject constructor(
                         editor.putString("manual_order_$route", com.google.gson.Gson().toJson(ids))
                     }
                     editor.apply()
+                    _manualOrdersVersion.value++
                 }
-            } catch (_: Exception) { /* Best-effort — use local cache */ }
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_SORT", "Failed to load sort orders from server: ${e.message}", e)
+            }
             try {
                 val response = apiService.get().getSortPreferences()
                 if (response.isSuccessful) {
@@ -221,6 +238,41 @@ class FilterSortViewModel @Inject constructor(
         android.util.Log.d("PERF", "[FilterSortVM] onTabChanged → $tabRoute")
         currentTabRoute = tabRoute
         _sortState.value = loadSortPreference(tabRoute)
+        android.util.Log.d("CWOC_SORT", "Sort context=$tabRoute → ${_sortState.value}")
+    }
+
+    /**
+     * Manual order stored under an explicit key (not the current tab) — used by the
+     * independent alerts board, which keeps one order per column ("sa_alarm",
+     * "sa_timer", "sa_stopwatch"). Same keys as web.
+     */
+    fun getManualOrderFor(key: String): List<String> {
+        val json = sharedPreferences.getString("manual_order_$key", null) ?: return emptyList()
+        return try {
+            com.google.gson.Gson().fromJson(json, Array<String>::class.java)?.toList() ?: emptyList()
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_SORT", "Bad manual order for $key: ${e.message}", e)
+            emptyList()
+        }
+    }
+
+    /** Save a manual order under an explicit key, locally and to the server. */
+    fun saveManualOrderFor(key: String, ids: List<String>) {
+        android.util.Log.d("CWOC_SORT", "saveManualOrderFor($key): ${ids.size} ids")
+        sharedPreferences.edit()
+            .putString("manual_order_$key", com.google.gson.Gson().toJson(ids))
+            .apply()
+        _manualOrdersVersion.value++
+        viewModelScope.launch {
+            try {
+                val resp = apiService.get().saveSortOrder(key, mapOf("ids" to ids))
+                if (!resp.isSuccessful) {
+                    android.util.Log.e("CWOC_SORT", "saveSortOrder($key) HTTP ${resp.code()}")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_SORT", "saveSortOrder($key) failed: ${e.message}", e)
+            }
+        }
     }
 
     /**
@@ -262,6 +314,10 @@ class FilterSortViewModel @Inject constructor(
             try { SortDirection.valueOf(it) } catch (_: IllegalArgumentException) { null }
         } ?: SortDirection.ASC
 
+        // Independent alerts only offer Manual / Time — anything else means Manual.
+        if (tabRoute == ALARMS_INDEPENDENT_ROUTE && field !in INDEPENDENT_FIELDS) {
+            return SortState(field = SortField.MANUAL, direction = SortDirection.ASC)
+        }
         return SortState(field = field, direction = direction)
     }
 }
