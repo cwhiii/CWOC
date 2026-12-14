@@ -97,6 +97,7 @@ class Settings(BaseModel):
     timezone_override: Optional[str] = None              # Manual current timezone override (IANA timezone or null)
     default_view: Optional[str] = "Calendar"             # Default dashboard view on fresh site entry (Calendar, Checklists, Tasks, Projects, Notes, Email, Indicators, Alarms, Omni, Last Viewed)
     badges_completed_window: Optional[str] = "3"         # Recently-completed badges window: number of days ("3", "7", "30", "365") or "all"
+    sound_settings: Optional[Dict[str, Any]] = None      # Sound library defaults per category: {alarm|timer|notification|email: {sound, volume, ramp_seconds}} (see routes/sounds.py)
 
 class LocationEntry(BaseModel):
     """A single location entry within a chit's locations array."""

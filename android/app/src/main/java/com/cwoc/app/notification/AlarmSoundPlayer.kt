@@ -1,98 +1,79 @@
 package com.cwoc.app.notification
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.MediaPlayer
-import android.media.RingtoneManager
-import android.net.Uri
+import android.util.Log
+import com.cwoc.app.sound.SoundCategory
+import com.cwoc.app.sound.SoundEntryPoint
+import com.cwoc.app.sound.SoundPlaybackService
+import dagger.hilt.android.EntryPointAccessors
+
+private const val TAG = "CWOC_ALARM_SOUND"
 
 /**
- * L7: In-app alarm sound player.
- * Plays the device's default alarm sound when an alarm fires within the app.
- * Falls back to the default notification sound if no alarm sound is configured.
+ * Entry point for ringing and silencing alert sounds from receivers, view models and
+ * the sync code. The single implementation is [com.cwoc.app.sound.SoundPlayer]; this
+ * object only decides where it runs:
+ *  - looping sounds (alarm, timer) run inside [SoundPlaybackService], a foreground
+ *    service, so they keep playing after a BroadcastReceiver returns;
+ *  - one-shot sounds (reminders, email) play directly.
  *
  * Usage:
- *   AlarmSoundPlayer.play(context)  // Play alarm sound
- *   AlarmSoundPlayer.stop()         // Stop playing
+ *   AlarmSoundPlayer.start(context, SoundCategory.ALARM, soundId, key = "chit:0", title = "Wake up")
+ *   AlarmSoundPlayer.stop(context)            // silence whatever is ringing
+ *   AlarmSoundPlayer.stop(context, "chit:0")  // only if that alert is the one ringing
  */
 object AlarmSoundPlayer {
 
-    private var mediaPlayer: MediaPlayer? = null
-
     /**
-     * Play the default alarm sound.
-     * If no alarm sound is available, falls back to notification sound.
+     * Ring a sound for [category]. Alarm/timer loop until [stop] (or the 5-minute auto-stop).
+     *
+     * @param itemSoundId the alert's own `sound` (null/blank = category default)
+     * @param key identifies the alert so [stop] can target it (notification id string)
+     * @param onFinished only used for one-shot sounds: called when playback ends
      */
-    fun play(context: Context) {
-        stop() // Stop any currently playing sound
-
-        val alarmUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: return
-
+    fun start(
+        context: Context,
+        category: String,
+        itemSoundId: String?,
+        key: String?,
+        title: String? = null,
+        onFinished: (() -> Unit)? = null
+    ) {
+        val app = context.applicationContext
+        val entry = EntryPointAccessors.fromApplication(app, SoundEntryPoint::class.java)
+        if (!SoundCategory.isLooping(category)) {
+            entry.soundPlayer().play(category, itemSoundId, loop = false, key = key, onFinished = onFinished)
+            return
+        }
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(context, alarmUri)
-                isLooping = false
-                prepare()
-                start()
-            }
+            SoundPlaybackService.start(app, category, itemSoundId, key, title)
         } catch (e: Exception) {
-            android.util.Log.e("CWOC_ALARM", "Failed to play alarm sound: ${e.message}")
+            // The system refused a background foreground-service start; play directly so the
+            // alert is still audible while the process is alive.
+            entry.soundLogger().e(TAG, "Could not start SoundPlaybackService for $category (key=$key); playing directly", e)
+            entry.soundPlayer().play(category, itemSoundId, loop = true, key = key, onFinished = onFinished)
         }
     }
 
-    /**
-     * Play alarm sound with looping (for alarms that should keep ringing until dismissed).
-     */
-    fun playLooping(context: Context) {
-        stop()
-
-        val alarmUri: Uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            ?: return
-
+    /** Silence the ringing sound. With a [key], only if that alert is the one ringing. */
+    fun stop(context: Context, key: String? = null) {
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(context, alarmUri)
-                isLooping = true
-                prepare()
-                start()
-            }
+            val app = context.applicationContext
+            val entry = EntryPointAccessors.fromApplication(app, SoundEntryPoint::class.java)
+            entry.soundPlayer().stop(key)
+            // The service stops itself when the player finishes; this covers a service that
+            // is still starting up (player not created yet).
+            if (key == null) SoundPlaybackService.stop(app)
         } catch (e: Exception) {
-            android.util.Log.e("CWOC_ALARM", "Failed to play alarm sound: ${e.message}")
+            Log.e(TAG, "stop(key=$key) failed: ${e.javaClass.simpleName}: ${e.message}", e)
         }
     }
 
-    /**
-     * Stop the currently playing alarm sound.
-     */
-    fun stop() {
-        mediaPlayer?.let {
-            try {
-                if (it.isPlaying) it.stop()
-                it.release()
-            } catch (_: Exception) {}
-        }
-        mediaPlayer = null
-    }
-
-    /**
-     * Check if an alarm sound is currently playing.
-     */
-    fun isPlaying(): Boolean {
-        return mediaPlayer?.isPlaying == true
+    fun isPlaying(context: Context): Boolean = try {
+        EntryPointAccessors.fromApplication(context.applicationContext, SoundEntryPoint::class.java)
+            .soundPlayer().isPlaying()
+    } catch (e: Exception) {
+        Log.e(TAG, "isPlaying failed: ${e.message}", e)
+        false
     }
 }

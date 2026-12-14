@@ -1,6 +1,8 @@
 package com.cwoc.app.ui.screens.alerts
 
 import androidx.compose.foundation.clickable
+import com.cwoc.app.sound.SoundCategory
+import com.cwoc.app.ui.components.SoundPicker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -154,7 +156,7 @@ fun IndependentTimerCard(
                         .weight(1f)
                         .onFocusChanged { focusState ->
                             if (!focusState.isFocused && nameText != (alert.name ?: "")) {
-                                saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked)
+                                saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
                             }
                         },
                     textStyle = MaterialTheme.typography.bodyMedium,
@@ -169,7 +171,7 @@ fun IndependentTimerCard(
                     modifier = Modifier.clickable {
                         loopChecked = !loopChecked
                         runtime.loop = loopChecked
-                        saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked)
+                        saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
                     }
                 ) {
                     Checkbox(
@@ -177,7 +179,7 @@ fun IndependentTimerCard(
                         onCheckedChange = { checked ->
                             loopChecked = checked
                             runtime.loop = checked
-                            saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked)
+                            saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
                         }
                     )
                     Text("🔁", fontSize = 16.sp)
@@ -191,6 +193,18 @@ fun IndependentTimerCard(
                 }
             }
 
+            // Sound (sound library, category "timer"); saved with the rest of the timer record
+            SoundPicker(
+                category = SoundCategory.TIMER,
+                soundId = dataMap["sound"] as? String,
+                onSoundChange = { newSound ->
+                    val withSound = LinkedHashMap<String, Any?>(dataMap)
+                    if (newSound.isNullOrBlank()) withSound.remove("sound") else withSound["sound"] = newSound
+                    saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, withSound)
+                },
+                label = "Sound"
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
 
             // Duration inputs or progress bar
@@ -201,7 +215,7 @@ fun IndependentTimerCard(
                         runtime.setDuration(h, m, s)
                         // Save to server
                         val totalSec = (h * 3600L) + (m * 60L) + s
-                        saveTimer(viewModel, alert.id, nameText, totalSec, loopChecked)
+                        saveTimer(viewModel, alert.id, nameText, totalSec, loopChecked, dataMap)
                     }
                 )
             } else if (isRunning || (isPaused && !showDurationInputsWhilePaused)) {
@@ -465,13 +479,14 @@ private fun saveTimer(
     alertId: String,
     name: String,
     totalSeconds: Long,
-    loop: Boolean
+    loop: Boolean,
+    base: Map<String, Any?> = emptyMap()
 ) {
-    val body = mapOf<String, Any?>(
-        "_type" to "timer",
-        "name" to name,
-        "totalSeconds" to totalSeconds,
-        "loop" to loop
-    )
+    // Start from the current fields (sound, ...) so the replace-all PUT keeps them
+    val body = LinkedHashMap<String, Any?>(base)
+    body["_type"] = "timer"
+    body["name"] = name
+    body["totalSeconds"] = totalSeconds
+    body["loop"] = loop
     viewModel.updateStandaloneAlert(alertId, body)
 }

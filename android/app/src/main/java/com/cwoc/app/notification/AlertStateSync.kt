@@ -74,8 +74,9 @@ object AlertStateSync {
             val id = notificationIdFor(chitId, index)
             nm.cancel(id)
             Log.i(TAG, "silence($source): cancelled alarm notification chit=$chitId index=$index id=$id")
+            // Stop the sound only if it belongs to this alarm (key = notification id)
+            AlarmSoundPlayer.stop(context, id.toString())
         }
-        AlarmSoundPlayer.stop()
     }
 
     /** Report a dismiss/snooze made on this phone so the server tells everyone else. */
@@ -120,6 +121,7 @@ object AlertStateSync {
             return
         }
         var cancelled = 0
+        val cancelledIds = mutableListOf<Int>()
         states.forEach { row ->
             val (chitId, index) = parseChitAlertKey(row["alert_key"] as? String) ?: return@forEach
             val id = notificationIdFor(chitId, index)
@@ -127,11 +129,13 @@ object AlertStateSync {
             val updatedMillis = parseServerUtc(row["updated_at"] as? String) ?: return@forEach
             if (updatedMillis >= posted.postTime - CLOCK_SKEW_MS) {
                 nm.cancel(id)
+                cancelledIds.add(id)
                 cancelled++
                 Log.i(TAG, "reconcile: cancelled chit=$chitId index=$index (state=${row["state"]})")
             }
         }
-        if (cancelled > 0) AlarmSoundPlayer.stop()
+        // Silence the sound of each alarm that was cancelled (key = notification id)
+        cancelledIds.forEach { id -> AlarmSoundPlayer.stop(context, id.toString()) }
         Log.d(TAG, "reconcile: ${states.size} server states, ${active.size} active notifications, cancelled=$cancelled")
     }
 

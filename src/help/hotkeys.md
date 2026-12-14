@@ -20,6 +20,7 @@ CWOC provides extensive keyboard shortcuts for fast navigation and actions. Pres
 - `F4` — Calculator
 - `F9` — Settings
 - `Shift+R` — Help page
+- `!` — Quick Alert modal (works on every page): **R** Reminder, **A** Alarm, **T** Timer, **S** Stopwatch (see [Quick Alerts](/frontend/html/help.html#editor))
 
 ## View Switching
 

@@ -1058,3 +1058,5 @@ input:checked + .slider:before {
 .cwoc-alarm-snooze-bar {
     margin-top: 0.3em;
 }
+
+/* Sound picker styles live in shared-alerts.css (loaded on every page with alerts). */

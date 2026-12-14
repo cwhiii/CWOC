@@ -499,7 +499,8 @@
         subtitle: opts.subtitle,
         chitId: opts.chitId || null,
         snoozeKey: opts.snoozeKey,
-        triggerKey: opts.triggerKey
+        triggerKey: opts.triggerKey,
+        sound: opts.sound || ''
       });
     } catch (e) {
       console.error('[TabSync] Alarm broadcast failed:', e);

@@ -13,7 +13,7 @@ CWOC includes a built-in email client that supports multiple email accounts. Con
 ## Multiple Accounts
 
 - **Add Account** — Click "Add Account" in [Settings → Email](/frontend/html/settings.html#email) to add a new email account. You can add any number of accounts, including third-party providers (Gmail, Outlook, Yahoo, custom IMAP servers, etc.)
-- **Per-Account Settings** — Each account has its own email address, display name, username, password, and IMAP/SMTP server configuration
+- **Per-Account Settings** — Each account has its own email address, display name, username, password, IMAP/SMTP server configuration, and **New mail sound** (see [Sounds](/frontend/html/help.html#sounds))
 - **Shared Settings** — Max pull count, check interval, and email signature are shared across all accounts
 - **Test Connection** — Each account card has its own "Test Connection" button to verify IMAP and SMTP connectivity independently
 - **Sync All** — When syncing, all configured accounts are checked for new messages

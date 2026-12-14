@@ -38,7 +38,7 @@ Package marker. No public exports.
 | `serve_icon_192()` | `GET /static/cwoc-icon-192.png` — Serve 192×192 PWA icon from `src/pwa/` |
 | `serve_icon_512()` | `GET /static/cwoc-icon-512.png` — Serve 512×512 PWA icon from `src/pwa/` |
 
-Registers all route modules (including `auth_router`, `users_router`, `sharing_router`, `notifications_router`, `network_access_router`, `push_router`, `ntfy_router`, `email_router`, `attachments_router`, `rules_router`, `bundles_router`, `custom_objects_router`, `custom_zones_router`, `ha_router`, `sync_router`, `devices_router`, `backup_router`, and `badges_router`), runs all migrations (including `migrate_add_multi_user()`, `migrate_add_sharing()`, `migrate_add_kiosk_users()`, `migrate_add_network_access()`, `migrate_add_notifications()`, `migrate_habits_overhaul()`, `migrate_habits_phase2()`, `migrate_add_push_subscriptions()`, `migrate_add_vapid_keys()`, `migrate_add_map_settings()`, `migrate_add_contact_dates()`, `migrate_add_email_fields()`, `migrate_add_attachments()`, `migrate_add_email_body_html()`, `migrate_add_fts5()`, `migrate_add_contact_vault()`, `migrate_create_rules_tables()`, `migrate_add_habit_mode_to_rules()`, `migrate_create_ha_config()`, `migrate_create_bundles_tables()`, `migrate_add_nest_thread_id()`, `migrate_create_custom_objects_tables()`, `migrate_create_custom_zones_table()`, `migrate_bundles_omni_view()`, `migrate_omni_view_settings()`, `migrate_add_timezone_column()`, `migrate_add_sync_version()`, `migrate_backup_config()`, `migrate_tags_to_id_system()`, `migrate_add_badges_table()`, `migrate_add_settings_modified_datetime()`, `migrate_add_sync_version_triggers()` (auto-assigns sync_version to chits/contacts/settings rows inserted without one), and `migrate_repair_sync_state()` (runs last; raises `sync_state.next_version` above the highest version in use)) and `init_db()`. One-off migrations are wrapped in `run_once()` (ledger: `schema_migrations` table) so each runs once ever; only `init_db`, `init_contacts_table`, `migrate_tags_to_id_system`, and the two sync guards run every boot at import time, mounts `StaticFiles` for frontend, static, data, and PWA directories.
+Registers all route modules (including `auth_router`, `users_router`, `sharing_router`, `notifications_router`, `network_access_router`, `push_router`, `ntfy_router`, `email_router`, `attachments_router`, `rules_router`, `bundles_router`, `custom_objects_router`, `custom_zones_router`, `ha_router`, `sync_router`, `devices_router`, `backup_router`, `badges_router`, and `sounds_router`), runs all migrations (including `migrate_add_multi_user()`, `migrate_add_sharing()`, `migrate_add_kiosk_users()`, `migrate_add_network_access()`, `migrate_add_notifications()`, `migrate_habits_overhaul()`, `migrate_habits_phase2()`, `migrate_add_push_subscriptions()`, `migrate_add_vapid_keys()`, `migrate_add_map_settings()`, `migrate_add_contact_dates()`, `migrate_add_email_fields()`, `migrate_add_attachments()`, `migrate_add_email_body_html()`, `migrate_add_fts5()`, `migrate_add_contact_vault()`, `migrate_create_rules_tables()`, `migrate_add_habit_mode_to_rules()`, `migrate_create_ha_config()`, `migrate_create_bundles_tables()`, `migrate_add_nest_thread_id()`, `migrate_create_custom_objects_tables()`, `migrate_create_custom_zones_table()`, `migrate_bundles_omni_view()`, `migrate_omni_view_settings()`, `migrate_add_timezone_column()`, `migrate_add_sync_version()`, `migrate_backup_config()`, `migrate_tags_to_id_system()`, `migrate_add_badges_table()`, `migrate_add_settings_modified_datetime()`, `migrate_add_sound_library()`, `migrate_standardize_quick_reminder_alerts()`, `migrate_add_sync_version_triggers()` (auto-assigns sync_version to chits/contacts/settings rows inserted without one), and `migrate_repair_sync_state()` (runs last; raises `sync_state.next_version` above the highest version in use)) and `init_db()`. One-off migrations are wrapped in `run_once()` (ledger: `schema_migrations` table) so each runs once ever; only `init_db`, `init_contacts_table`, `migrate_tags_to_id_system`, and the two sync guards run every boot at import time, mounts `StaticFiles` for frontend, static, data, and PWA directories.
 
 ### 1.3 `src/backend/models.py` — Pydantic Models
 
@@ -175,6 +175,8 @@ All migrations run at startup. Each checks if the column/table already exists be
 | `migrate_add_sync_version()` | Add `sync_version` (INTEGER DEFAULT 0) and `has_unviewed_conflict` (BOOLEAN DEFAULT 0) columns to chits table; add `sync_version` (INTEGER DEFAULT 0) to contacts and settings tables; create `sync_state` table (single-row global counter); create `device_tokens` table (id, user_id, token_hash, device_name, created_datetime, last_seen_datetime, last_sync_version, revoked); create indexes `idx_chits_sync_version`, `idx_chits_owner_sync`, `idx_contacts_sync_version`, `idx_device_tokens_user`, `idx_device_tokens_hash`; backfill existing records with sequential sync_version values based on `modified_datetime` order. Fully idempotent |
 | `migrate_backup_config()` | Create `backup_config` table (single-row, id=1) with columns: `id` (INTEGER PRIMARY KEY DEFAULT 1), `enabled` (INTEGER DEFAULT 0), `repo_type` (TEXT DEFAULT 'local'), `repo_url` (TEXT), `repo_password_encrypted` (TEXT), `backend_credentials_encrypted` (TEXT), `backup_paths` (TEXT), `schedule_frequency` (TEXT DEFAULT 'daily'), `schedule_time` (TEXT DEFAULT '02:00'), `retention_policy` (TEXT), `notification_recipients` (TEXT), `notification_transfer` (INTEGER DEFAULT 1), `notification_maintenance` (INTEGER DEFAULT 1), `last_backup_time` (TEXT), `last_backup_result` (TEXT), `next_backup_time` (TEXT), `last_check_time` (TEXT), `backup_history` (TEXT), `retry_count` (INTEGER DEFAULT 0), `created_at` (TEXT), `updated_at` (TEXT). Uses `CREATE TABLE IF NOT EXISTS` for idempotency |
 | `migrate_tags_to_id_system()` | Migrate all tag references from name-based to UUID-based system. Assigns UUIDs to tag registry entries, converts chit tags from names to IDs, converts recent_tags/custom_view_filters/shared_tags/kiosk_selected_tags/omni_locked_filters/rules from names to IDs, creates entries for orphaned names. Idempotent (detects already-converted values via UUID regex). Transactional (rolls back on failure) |
+| `migrate_standardize_quick_reminder_alerts()` | Rewrite old Quick Reminder alerts (`{_type:'notification', time, name, enabled}`) as standard "At point in time" notifications and bump each chit's `sync_version`; wrapped in `run_once` |
+| `migrate_add_sound_library()` | Create `sounds` table (id TEXT PK, owner_id, name, kind 'upload'/'ringtone', stored_name, mime, size_bytes, uri, created/modified datetimes) with an owner index, and add `settings.sound_settings` (TEXT JSON). Idempotent; wrapped in `run_once` |
 | `migrate_add_badges_table()` | Create `badges` table with columns: id (TEXT PK), chit_id (TEXT NOT NULL), category (TEXT NOT NULL), provider_name (TEXT NOT NULL), code (TEXT NOT NULL), url (TEXT NOT NULL), icon (TEXT), label (TEXT NOT NULL), status (TEXT NOT NULL DEFAULT 'active'), detected_at (TEXT NOT NULL), last_updated_at (TEXT NOT NULL), completed_at (TEXT), last_email_subject (TEXT), UNIQUE(provider_name, code). Creates indexes on status, category, and (provider_name, code). Adds `badges_completed_window` (TEXT DEFAULT '3') column to settings table. Fully idempotent |
 
 ### 1.6 `src/backend/serializers.py` — vCard & CSV
@@ -537,6 +539,7 @@ All trash endpoints are user-scoped: regular users see/act on only their own del
 | `_can_purge_record(cursor, sync_version, owner_id)` | Check if all active (non-revoked, seen within 90 days) device tokens for the user have `last_sync_version >= sync_version`. Returns True if safe to purge (all devices have synced past it), False if any active device hasn't synced yet. Devices with `last_seen_datetime` older than 90 days are excluded from the check |
 
 ### 1.21 `src/backend/routes/settings.py` — Settings & Alerts
+`sound_settings` (JSON) is normalized on read and save via `sounds.normalize_sound_settings`; saving `sound_settings` or `email_accounts` broadcasts `sounds_changed`.
 
 Settings endpoints use `request.state.user_id` from `AuthMiddleware` to scope data to the authenticated user. Includes `shared_tags`, `hide_declined`, map settings (`map_default_lat`, `map_default_lon`, `map_default_zoom`, `map_auto_zoom`), and `email_account` serialization in settings read/save paths. Tag creation validates against the reserved `CWOC_System/` prefix (returns 400 if violated). Timezone fields (`default_timezone`, `timezone_override`) are validated against `zoneinfo.available_timezones()` on save — returns 400 if invalid.
 
@@ -1494,6 +1497,27 @@ Provides endpoints for listing badges (active + recently completed) and dismissi
 | `GET /api/badges` | `get_badges(request, completed_window)` | Return all active badges plus completed/dismissed badges within the window. Query param: `completed_window` (days or "all"). Response: `{ badges: [...], counts: { active: N, completed: N } }`. Sorted by category, then last_updated_at descending |
 | `POST /api/badges/{badge_id}/dismiss` | `dismiss_badge(badge_id, request)` | Set badge status=dismissed, completed_at=now. Returns updated badge object. Verifies badge belongs to authenticated user via chit ownership |
 
+### 1.56 `src/backend/routes/sounds.py` — Sound Library
+One sound library per user, used by alarms, timers, reminders/notifications, and new email (per inbox). Built-in ids `builtin:alarm`, `builtin:timer`, `builtin:notification` (files in `/static/sounds/`); uploads stored at `data/sounds/{owner_id}/{id}.{ext}`; phone ringtones (Android `content://` uri, app-only). Category defaults/volume/ramp live in `settings.sound_settings`. Every change broadcasts `sounds_changed`. Contract: `documents/specs/sound-library.md`.
+
+| Route | Handler | Description |
+|-------|---------|-------------|
+| `GET /api/sounds` | `list_sounds(request)` | Library (built-ins first) + normalized `settings`, `max_bytes`, `allowed_extensions` |
+| `POST /api/sounds` | `upload_sound(request, file, name)` | Multipart upload (≤3 MB, audio extensions only) |
+| `POST /api/sounds/ringtone` | `add_ringtone(body, request)` | Register a phone ringtone `{name, uri}` (same uri returns the existing entry) |
+| `PUT /api/sounds/{sound_id}` | `rename_sound(sound_id, body, request)` | Rename (not built-ins) |
+| `DELETE /api/sounds/{sound_id}` | `delete_sound(sound_id, request)` | Delete row + file; category defaults using it reset to built-ins |
+| `GET /api/sounds/{sound_id}/file` | `get_sound_file(sound_id, request)` | Serve an uploaded file (owner only) |
+
+| Helper | Description |
+|--------|-------------|
+| `normalize_sound_settings(raw)` | Merge stored sound settings over defaults; clamp volume 0–100 and ramp 0–300 s (alarm/timer only) |
+| `load_sound_settings(cursor, user_id)` | Read + normalize `settings.sound_settings` |
+| `broadcast_sounds_changed(action, sound_id)` | Best-effort `sounds_changed` sync broadcast |
+| `_get_sounds_dir()`, `_file_path(owner_id, stored_name)` | Storage paths (production `/app/data/sounds`, dev `data/sounds`) |
+| `_row_to_sound(row)`, `_get_owned_row(cursor, id, user_id)`, `_clean_name(name, fallback)`, `_clamp_int(...)` | Row shaping, ownership check, name cleanup |
+| `_reset_defaults_using(cursor, user_id, sound_id)` | Reset category defaults that point at a deleted sound |
+
 ---
 
 ## 2. Frontend JavaScript
@@ -1545,7 +1569,7 @@ Core utility functions shared across all CWOC pages. Must load after `shared-aut
 | `cwocToast(message, type, duration)` | Show a brief auto-dismissing notification toast at top-center; type: 'success'/'error'/'info'; duration in ms (default 3000, error 5000) |
 | `cwocUndoToast(message, opts)` | Show a bottom-center undo toast with countdown bar and Undo button; opts: `duration` (ms, default 5000), `onExpire` (callback), `onUndo` (callback), `id` (element ID for coexistence) |
 | `cwocConfirm(message, opts)` | Show a parchment-styled confirm modal; returns a Promise resolving to boolean |
-| `cwocPromptModal(title, placeholder, onConfirm, opts)` | Show a parchment-styled input modal (replaces browser `prompt()`); calls `onConfirm(value)` when user submits |
+| `cwocPromptModal(title, placeholder, onConfirm, opts)` | Show a parchment-styled input modal (replaces browser `prompt()`); calls `onConfirm(value)` when user submits; `opts.confirmLabel` (default "Create") |
 | `cwocUnsavedModal(opts)` | Show a three-button unsaved-changes modal (Save/Discard/Cancel); returns Promise resolving to `'save'`, `'discard'`, or `'cancel'`; opts: `message`, `saveLabel`, `discardLabel`, `cancelLabel` |
 | `_cwocShowAboutModal()` | Show the About CWOC modal with app info, creator credit, version, and Buy Me a Coffee link. Accessible from sidebar footer, dashboard footer, secondary page footers, and help page index |
 | `cwocChitPickerModal(options)` | Shared chit picker modal (table with search, status/priority filters, multi-select checkboxes). Options: `title`, `confirmLabel`, `onConfirm(selectedChits)`, `filterChits(chit)→bool`, `disabledIds`, `preSelectedIds`, `beforeSelect(id)→Promise<bool>`, `onItemDblClick(chit)` |
@@ -1798,40 +1822,71 @@ Universal hotkey dispatch loaded by all pages. Contains the tab map and action k
 | `_cwocDispatchHotkey(e)` | Main entry point — dispatches tab and action hotkeys; returns true if consumed |
 | `_resolveHotkeyTab(keyLower)` | Resolve a hotkey to the correct tab, accounting for Notebook (n/h → Notebook when active) |
 
+#### shared-sounds.js
+Single source of sound playback and the sound library on web (all pages that load `shared-alarms.js`; loaded right before it). Resolution: item sound → category default → built-in (phone ringtones fall back on web). Contract: `documents/specs/sound-library.md`.
+
+| Function | Description |
+|----------|-------------|
+| `cwocSoundsLoad(force)` | Fetch `GET /api/sounds` into the cache; fires the `cwoc-sounds-updated` window event; keeps built-ins on failure |
+| `cwocSoundsGetList()` / `cwocSoundsGetSettings()` / `cwocSoundsFind(id)` | Read the cached library, normalized sound settings, one sound |
+| `cwocSoundResolve(category, soundId)` | Resolve the sound to play for a category + item sound id |
+| `cwocSoundDefaultName(category)` | Name of the category's resolved default (for "Default (…)" labels) |
+| `cwocSoundPlay(category, soundId, opts)` | Play with category volume; alarm/timer loop with linear ramp-up; returns a handle `{stop, isPlaying, onEnd}` |
+| `cwocSoundStop(category)` / `cwocSoundStopAll()` / `cwocSoundRetryBlocked()` | Stop by category / everything; retry a looping sound blocked by autoplay |
+| `cwocSoundPreview(category, soundId, opts)` | Toggle a preview with draft volume/ramp; auto-stops after 30 s |
+| `cwocSoundUpload(onDone)` | File picker → name prompt (`cwocPromptModal`) → multipart `POST /api/sounds` |
+| `cwocBuildSoundPicker(opts)` | The one shared sound picker: Default (…), library sounds (📱 ringtones), Upload new…, ▶ preview; `getValue()`/`setValue()` |
+| `cwocPlayNotificationSound(soundId)` | Play the reminder/notification sound once (leader tab only) |
+| `_cwocSoundOnNewMail(newByAccount)` | Play each inbox's new-mail sound once per email sync broadcast (leader tab only) |
+| `_initSoundSync()` | Register `sounds_changed`, `settings_changed`, and email-sync `chits_changed` handlers |
+| `_cwocSoundDefaultSettings`, `_cwocSoundPlayable`, `_cwocSoundCategorySettings`, `_cwocSoundStopHandle`, `_cwocSoundUploadFile`, `_cwocSoundErrorDetail`, `_cwocSoundBaseName`, `_cwocSoundOptionLabel`, `_cwocSoundEmailAccounts`, `_cwocSoundIsLeaderTab` | Internal helpers |
+
 #### shared-alarms.js
 Single source of the web alarm system: sounds, alert modal, dismiss/snooze persistence, the once-a-second alarm checker (chit + independent alarms), cross-tab/device sync, Quick Alert modal, global hotkeys. Loaded before `shared.js` on every page.
 
 | Function | Description |
 |----------|-------------|
 | `_sharedFmtTime(time24)` | Format a 24h time string respecting the user's time format setting |
-| `_sharedPlayAlarm()` | Play the alarm sound (looping, with 5-minute auto-stop) |
-| `cwocStopAllAlertSounds()` | Stop the alarm and timer sounds (`_sharedStopAlarm` + `_sharedStopTimer`) — used by every remote dismiss/snooze path |
+| `_sharedPlayAlarm(soundId)` | Play an alarm's sound (looping) through `cwocSoundPlay('alarm', soundId)` |
+| `cwocStopAllAlertSounds()` | Stop the alarm and timer sounds and every sound-library sound (`cwocSoundStopAll`) — used by every remote dismiss/snooze path |
 | `cwocCloseAlertModalsForKeys(keys)` | Close open alert overlays matching snooze/trigger keys from a live dismiss/snooze message |
 | `cwocReconcileOpenAlerts(states)` | Close open alerts the server says were dismissed/snoozed after they appeared (catch-up for missed messages) |
 | `_cwocRemoveAlertOverlay(overlay)` | Remove one alert overlay (used by remote close / reconcile) |
 | `_cwocAfterAlertsClosed()` | Stop sounds and clean up once remote-closed alert overlays are gone |
-| `_sharedStopAlarm()` | Stop the alarm sound and vibration |
-| `_sharedPlayTimer()` | Play the timer sound (looping) |
-| `_sharedStopTimer()` | Stop the timer sound |
+| `_sharedStopAlarm()` | Stop the alarm sound (including ramp-up) and vibration |
+| `_sharedPlayTimer(soundId)` | Play a timer's sound (looping) through `cwocSoundPlay('timer', soundId)` |
+| `_sharedStopTimer()` | Stop the timer sound (including ramp-up) |
 | `_sharedGetSnoozeMs()` | Get the snooze duration in milliseconds from settings |
 | `_sharedPersistDismiss(key)` | Persist an alert dismiss state to the API |
 | `_sharedPersistSnooze(key, untilTs)` | Persist an alert snooze state to the API |
 | `_sharedLoadAlertStates()` | Load persisted dismiss/snooze states from the API |
 | `_sharedFetchData()` | Fetch chits and independent alerts for the alarm system |
-| `cwocBuildAlarmCard(opts)` | Build the shared alarm card UI used by the chit editor and the independent alerts board |
+| `cwocBuildAlarmCard(opts)` | Build the shared alarm card UI used by the chit editor and the independent alerts board; `opts.onSoundChange` adds the 🔊 sound picker |
+| `cwocBuildAlertSoundRow(category, value, onChange, dimmed)` | "🔊 Sound" label + shared sound picker row for alarm/timer/notification alerts |
 | `_sharedShowAlertModal(opts)` | Show a bold full-screen alert modal with dismiss, snooze, and navigation buttons; `opts.onUserDismiss` runs only on the Dismiss button or ESC; tab-sync dismiss/snooze broadcast |
 | `_sharedDismissModal(overlay, opts)` | Dismiss and remove an alert modal overlay |
 | `_sharedBrowserNotif(title, body, chitId)` | Show a browser notification for an alert |
 | `_sharedDeleteChitAfterDismiss(chitId)` | Soft-delete a chit after its alarm is dismissed (alarm option "delete after dismissal") |
 | `_sharedArchivePastAlarmChits(currentTime)` | Once a minute, archive alarm-only chits whose alarms have all passed (chit option `delete_past_alarm_chits`) |
+| `cwocStandardReminderAlert(sound)` | The standard "At point in time" notification alert (same shape the editor saves); used by Quick Reminder |
+| `cwocNormalizeNotificationAlert(alert)` | Read old Quick Reminder alerts (`time`, no value/unit) as standard "At point in time" notifications |
+| `cwocNotificationFireTime(alert, targets)` | Shared notification timing (dashboard + editor): At/Before/After start, end, due, point in time, or habit cycle end; null for weather/on_desktop |
+| `cwocNotificationTimingLabel(alert, targets)` | "at point in time", "15 minutes before end", "will be missed within 2 hours" |
+| `_cwocNotifTarget(alert, targets)` | Resolve a notification's target date (explicit targetType, else due→start→due→point) |
+| `_globalCheckNotifications()` | Chit notification checker, every 30 s on **every page** (started by `_initSharedAlarmSystem`): shared timing rules (`cwocNotificationFireTime`), only_if_undone suppression, weather notifications; skips the chit open in the editor; toast + browser notification + notification sound once |
+| `_globalCheckWeatherNotification(chit, alert, alertIdx)` | Check a weather notification against the chit's weather_data; fires once per day if the forecast condition is met |
+| `_globalGetHabitCycleEnd(chit)` | End of a habit chit's current cycle from its recurrence_rule.freq |
+| `_showGlobalToast(emoji, label, chitTitle, chitId, onDismiss)` | Persistent notification toast with Open/Dismiss (classes in `shared-alerts.css`) |
+| `_sharedNotifChits()` | Chits to check: the dashboard's live `chits`, else `window._sharedChits` |
+| `_sharedEditingChitId()` | The chit open in the editor (checked by the editor's own checker), or null |
 | `_sharedCheckAlarms()` | The alarm checker — runs every second, checks chit alarms and independent alerts |
 | `_initSharedAlarmSync()` | Register sync handlers for alarm_fired, alert_dismissed, alert_snoozed, timer_fired, etc. |
 | `_initSharedAlarmSystem()` | Initialize the global alarm system (settings, state, data fetch, interval, sync) |
 | `_openQuickAlertModal()` | Open the Quick Alert modal (! hotkey) — shows R/A/T/S type picker (Reminder, Alarm, Timer, Stopwatch) |
 | `_closeQuickAlertModal()` | Close the Quick Alert modal |
-| `_quickAlertShowEditor(type)` | Show the inline editor form for the selected alert type inside the quick alert modal |
+| `_quickAlertShowEditor(type)` | Show the inline editor form for the selected alert type inside the quick alert modal (includes a sound picker for alarm, timer, reminder) |
 | `_quickAlertSave(type, data, andView, autoStart)` | Save alert from quick alert editor — routes reminder to _quickReminderSave, others context-aware (editor vs dashboard vs standalone) |
-| `_quickReminderSave(data, andView)` | Create a chit with point_in_time date and notification alert from the Quick Reminder form |
+| `_quickReminderSave(data, andView)` | Create a normal chit with point_in_time and one standard "At point in time" notification (`cwocStandardReminderAlert`, with its `sound`) from the Quick Reminder form |
 | `_quickAlertAddToChit(type)` | Deprecated — now handled by _quickAlertSave |
 | `_quickAlertAddIndependent(type)` | Deprecated |
 | `_quickAlertAddIndependentDashboard(type)` | Deprecated |
@@ -2234,9 +2289,9 @@ Depends on: `shared-sidebar.js` (`_cwocInitSidebar`, `toggleSidebar`, `restoreSi
 | `_addIndependentAlert(type)` | Create a new independent alert with sensible defaults |
 | `_buildIndependentCard(id, type, data)` | Build an independent alert card element |
 | `_parseTimeInput(str)` | Parse time input formats into 24h "HH:MM" |
-| `_buildSaAlarmCard(card, id, data)` | Build UI for an independent alarm card |
+| `_buildSaAlarmCard(card, id, data)` | Build UI for an independent alarm card (🔊 sound picker saves `data.sound`) |
 | `_saFmtTimer(s, tenths)` | Format seconds as HH:MM:SS display string |
-| `_buildSaTimerCard(card, id, data)` | Build UI for an independent timer card |
+| `_buildSaTimerCard(card, id, data)` | Build UI for an independent timer card (🔊 sound picker; plays `data.sound` on completion) |
 | `_saSwFmt(ms)` | Format milliseconds as HH:MM:SS.cc stopwatch display |
 | `_buildSaStopwatchCard(card, id, data)` | Build UI for an independent stopwatch card |
 | `_renderSaLaps(container, laps)` | Render lap times list inside a stopwatch card |
@@ -2272,15 +2327,11 @@ Depends on: `shared-sidebar.js` (`_cwocInitSidebar`, `toggleSidebar`, `restoreSi
 | `_escapeHtml(str)` | Escape HTML special characters for safe insertion |
 
 #### main-alerts.js
-Chit notification checks and timer-done alerts. Alarm ringing, sounds, and dismiss/snooze live in `shared-alarms.js`.
+Timer-done alerts and dashboard sync listeners. The chit notification checker, alarm ringing, sounds, and dismiss/snooze live in `shared-alarms.js`.
 
 | Function | Description |
 |----------|-------------|
-| `_showGlobalToast(emoji, label, chitTitle, chitId, onDismiss)` | Show a persistent toast notification for chit notifications |
 | `_showTimerDoneModal(timerName, onDismiss)` | Show a "Time's up!" alert via `_sharedShowAlertModal` and broadcast `timer_dismissed` |
-| `_globalCheckNotifications()` | Check all chit notification alerts against their fire times; supports habit cycle-end targeting, only_if_undone suppression, and weather-based notifications |
-| `_globalCheckWeatherNotification(chit, alert, alertIdx)` | Check a weather notification against the chit's weather_data; fires once per day if forecast condition is met |
-| `_globalGetHabitCycleEnd(chit)` | Calculate the end-of-cycle datetime for a habit chit using its recurrence_rule.freq |
 | `_startGlobalAlertSystem()` | Initialize the global alert system — permissions, intervals, sync listeners |
 
 #### main-search.js
@@ -2868,9 +2919,6 @@ Alerts zone: alarms, timers, stopwatches, notifications.
 | `_fmtAlarmTime(time24)` | Format a 24h time string respecting the user's time format preference |
 | `_alarmAudio` | Cached Audio object for alarm sound |
 | `_timerAudio` | Cached Audio object for timer sound |
-| `_playAlarmSound()` | Play the alarm sound on loop |
-| `_stopAlarmSound()` | Stop and reset the alarm sound |
-| `_playTimerSound()` | Play the timer sound on loop |
 | `_alarmCheckerInterval` | Interval ID for the alarm checker loop |
 | `_triggeredAlarms` | Set of alarm keys already triggered today (prevents re-firing) |
 | `_startAlarmChecker()` | Start the per-second alarm checker interval |
@@ -2882,10 +2930,10 @@ Alerts zone: alarms, timers, stopwatches, notifications.
 | `_firedNotifications` | Set of notification keys already fired (prevents re-firing) |
 | `_startNotificationChecker()` | Start the 30-second notification checker interval |
 | `_stopNotificationChecker()` | Stop the notification checker interval |
-| `_checkNotificationAlerts()` | Check all notifications against chit dates (using targetType) and fire when due; supports habit cycle-end targeting and only_if_undone suppression |
+| `_checkNotificationAlerts()` | Check the open chit's notifications with the shared timing rules (`cwocNotificationFireTime`, same as the dashboard) and fire when due; supports habit cycle-end targeting and only_if_undone suppression |
 | `_getHabitCycleEnd()` | Calculate the end-of-cycle datetime for the current habit period (DAILY/WEEKLY/MONTHLY/YEARLY) |
 | `_notifTimingLabel(n)` | Build a human-readable timing label for a notification — handles "cycle" targetType for habits and normal before/after start/due |
-| `_fireNotificationAlert(msg, notif, notifIdx)` | Fire a browser notification and inline toast with auto-dismiss |
+| `_fireNotificationAlert(msg, notif, notifIdx)` | Fire a browser notification and inline toast with auto-dismiss; plays the notification's sound once |
 | `_alertsFromChit(chit)` | Parse a chit's alerts array into the `_alertsData` structure and render |
 | `_alertsToArray()` | Flatten `_alertsData` back into a single array for saving |
 | `renderAllAlerts()` | Render all four alert containers (notifications, alarms, timers, stopwatches) |
@@ -2916,7 +2964,7 @@ Alerts zone: alarms, timers, stopwatches, notifications.
 | `closeStopwatchModal()` | Close the stopwatch modal |
 | `saveStopwatchDetails()` | Save stopwatch name from the modal and re-render |
 | `window._timerRuntime` | Runtime state for timers: `{ remaining, intervalId, running }` per index |
-| `renderTimersContainer()` | Render the timers list with input/countdown modes, start/pause, and reset controls |
+| `renderTimersContainer()` | Render the timers list with input/countdown modes, start/pause, reset controls, and a 🔊 sound picker; completion plays the timer's sound |
 | `deleteTimerItem(idx)` | Delete a timer by index, stop its interval, and rebuild runtime map |
 | `openNotificationModal(event)` | Add a new notification inline with 15-minute default |
 | `_appendWeatherControls(row, n, idx)` | Append weather condition controls (condition dropdown, threshold, forecast hint) to a notification row |
@@ -3555,6 +3603,26 @@ Settings page logic: tags, colors, clocks, locations, indicators, import/export,
 | `_allAvailableViews` | All available views including hidden-by-default ones (Notebook) |
 | `_resetSortOrders()` | Reset all sort orders and preferences via confirmation modal; calls DELETE /api/sort-orders and clears localStorage |
 
+#### settings-sounds.js
+Settings → Sounds section (General tab, hash `#sounds`): library list and category defaults. Templates `tmpl-sound-library-row` / `tmpl-sound-default-row` in `settings.html`.
+
+| Function | Description |
+|----------|-------------|
+| `_loadSoundSettings(settings)` | Populate the Sounds section from settings + library |
+| `_collectSoundSettings()` | Return the full `sound_settings` object for save (undefined if the section never loaded) |
+| `_renderSoundLibraryList()` | Render library rows (kind badge, size, preview, rename, delete) |
+| `_renameSound(sound)` / `_deleteSound(sound)` | Rename (`cwocPromptModal` → PUT) / delete (`cwocConfirm` → DELETE) |
+| `_buildSoundDefaultRows()` / `_syncSoundDefaultsWithLibrary()` | Default rows per category (picker, volume, ramp) and keep them in step with the library |
+| `_soundRampSelectValue`, `_soundKindLabel`, `_soundFmtSize`, `_soundResponseDetail` | Helpers |
+
+#### settings-email.js
+Settings → Email (accounts and email options). Indexed here only for the functions touched by the sound library.
+
+| Function | Description |
+|----------|-------------|
+| `_emailModalEditAccount(...)` | Account editor modal; includes the "🔊 New mail sound" picker (account `sound`) |
+| `_collectEmailAccountsSettings()` | Build `email_accounts` for save; keeps each account's `sound` |
+
 #### settings-badges.js
 
 Badges (Smart Actions) settings section — manages enable/disable toggles for built-in detectors, custom detector CRUD, and max results configuration.
@@ -4158,6 +4226,9 @@ Shared styles for ALL secondary pages (settings, help, trash, people, contacts, 
 | Maps Cluster Icons | `.maps-chit-cluster` — square cluster icon with amber/brown gradient (+ `-small`, `-medium`, `-large` size variants); `.maps-people-cluster` — square cluster icon with teal gradient (+ size variants); `.maps-mixed-cluster` — square icon with inscribed circle, purple gradient for mixed chit+contact clusters (+ size variants); `.maps-mixed-cluster-inner` / `.maps-mixed-cluster-circle` — inner structure for mixed cluster icon |
 | Maps Controls | `.maps-fullscreen-control` / `.maps-fullscreen-btn` — fullscreen map control button (44×44px min tap target, topright position); `.maps-default-view-control` / `.maps-default-view-btn` — default view reset map control button (44×44px min tap target, topright position) |
 | Maps Mobile Responsive | At ≤768px: sidebar overlays with `position: fixed`, backdrop shows; mode toggle compact styling; map container fills full viewport width |
+
+#### shared-alerts.css
+Alert UI shown on every page that loads `shared-alarms.js` (linked on all of them): the chit notification toast (`.cwoc-notif-toast`, `-title`, `-label`, `-buttons`, `-btn`, `-open`) and the sound picker (`.cwoc-sound-picker`, `.cwoc-sound-select`, `.cwoc-sound-preview-btn`, `.cwoc-alert-sound-row`, `.cwoc-alert-sound-label`, `.cwoc-alert-sound-dimmed`, `.cwoc-hidden-file-input`, moved here from `shared-editor.css`).
 
 #### shared-editor.css
 Reusable editor patterns shared by the Chit Editor and Contact Editor. Self-contained `:root` variables (must match shared-page.css).

@@ -689,7 +689,7 @@ function cwocUnsavedModal(opts) {
  * @param {string} title - Modal title text
  * @param {string} placeholder - Input placeholder text
  * @param {function} onConfirm - Called with the input value when confirmed
- * @param {object} [opts] - Optional: { defaultValue: '' }
+ * @param {object} [opts] - Optional: { defaultValue: '', confirmLabel: 'Create' }
  */
 function cwocPromptModal(title, placeholder, onConfirm, opts) {
   opts = opts || {};
@@ -724,7 +724,7 @@ function cwocPromptModal(title, placeholder, onConfirm, opts) {
   cancelBtn.addEventListener('mouseleave', function() { this.style.background = '#e8dcc8'; });
 
   var confirmBtn = document.createElement('button');
-  confirmBtn.textContent = 'Create';
+  confirmBtn.textContent = opts.confirmLabel || 'Create';
   confirmBtn.style.cssText = 'padding:6px 14px;font-family:Lora,Georgia,serif;font-size:0.9em;background:#8b5a2b;color:#fdf5e6;border:1px solid #5a3f2a;border-radius:4px;cursor:pointer;font-weight:bold;';
   confirmBtn.addEventListener('mouseenter', function() { this.style.background = '#6b4e31'; });
   confirmBtn.addEventListener('mouseleave', function() { this.style.background = '#8b5a2b'; });

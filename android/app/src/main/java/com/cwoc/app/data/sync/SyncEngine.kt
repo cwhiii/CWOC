@@ -102,6 +102,8 @@ class SyncEngine @Inject constructor(
           var totalChits = 0
           var totalContacts = 0
           var totalTagRenames = 0
+          // New email chits across all pages of this sync (the new-mail sound rings once per sync)
+          val syncNewEmailChits = mutableListOf<com.cwoc.app.data.local.entity.ChitEntity>()
           while (true) {
             page++
             val httpStart = System.nanoTime()
@@ -192,6 +194,7 @@ class SyncEngine @Inject constructor(
                             if (newEmailChits.size > 1) {
                                 emailNotificationHelper.showEmailSummaryNotification(newEmailChits.size)
                             }
+                            syncNewEmailChits.addAll(newEmailChits)
                         }
 
                         // Schedule/reschedule alarms for chits with alerts
@@ -302,6 +305,16 @@ class SyncEngine @Inject constructor(
             after = nextAfter
           }
             syncMetadataDao.updateSyncStatus("idle")
+
+            // New-mail sound: once per sync, per inbox (sound library, category "email")
+            if (syncNewEmailChits.isNotEmpty()) {
+                try {
+                    emailNotificationHelper.playNewMailSounds(syncNewEmailChits)
+                } catch (e: Exception) {
+                    Log.e(TAG, "New-mail sound failed for ${syncNewEmailChits.size} new email chits: ${e.javaClass.simpleName}: ${e.message}", e)
+                    reportLog("[Sounds] New-mail sound failed: ${e.javaClass.simpleName}: ${e.message}", "error")
+                }
+            }
 
             val finalDbCount = chitDao.getCount()
             val syncElapsed = (System.nanoTime() - syncStart) / 1_000_000

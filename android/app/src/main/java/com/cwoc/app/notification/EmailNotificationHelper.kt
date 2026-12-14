@@ -15,6 +15,7 @@ import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.data.local.entity.ChitEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,9 +29,13 @@ private const val TAG = "CWOC_EMAIL_NOTIF"
  */
 @Singleton
 class EmailNotificationHelper @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val emailSoundCoordinator: com.cwoc.app.sound.EmailSoundCoordinator
 ) {
 
+    private val soundScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
+    )
     companion object {
         /** Base notification ID for email notifications. Uses chit ID hash for uniqueness. */
         private const val EMAIL_NOTIFICATION_BASE = 20_000
@@ -147,6 +152,29 @@ class EmailNotificationHelper @Inject constructor(
 
         NotificationManagerCompat.from(context).notify(notificationId, notification)
         Log.d(TAG, "Email notification posted: id=$notificationId")
+    }
+
+    /**
+     * Play each inbox's "new mail" sound once for a batch of newly synced email chits
+     * (per sync, not per message). The notification channel is silent; the sound comes
+     * from the sound library (category "email", per-account `sound` from email_accounts).
+     * Also coordinates with the server's `email_sync` WebSocket message so a batch never
+     * rings twice.
+     *
+     * @param newEmailChits the email chits found new during one sync
+     */
+    fun playNewMailSounds(newEmailChits: List<ChitEntity>) {
+        if (newEmailChits.isEmpty()) return
+        val byAccount = newEmailChits.groupingBy { it.emailAccountId.orEmpty() }.eachCount()
+        Log.d(TAG, "New email chits by account: $byAccount")
+        // Fire and forget: ringing can take a few seconds and must not delay the sync
+        soundScope.launch {
+            try {
+                emailSoundCoordinator.onNewMailFromSync(byAccount)
+            } catch (e: Exception) {
+                Log.e(TAG, "New-mail sound failed for accounts=$byAccount: ${e.javaClass.simpleName}: ${e.message}", e)
+            }
+        }
     }
 
     /**

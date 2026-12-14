@@ -2,7 +2,7 @@
 
 Settings are organized into groups. Labels and controls are placed inline where space allows. Sub-sections within a group use small headers with a subtle bottom border.
 
-- **General** — Username, time format (24h, 12h, [HST](https://www.cwholemaniii.com/pages/hss/hst.shtml)), sex toggle, snooze length, calendar snapping
+- **General** — Username, time format (24h, 12h, [HST](https://www.cwholemaniii.com/pages/hss/hst.shtml)), sex toggle, snooze length, calendar snapping, and [Sounds](/frontend/html/settings.html#sounds) — the sound library, default sounds, volume, and ramp-up (see [Sounds help](/frontend/html/help.html#sounds))
 - **Period Options** — Week start day, view hours range, scroll-to hour, then enabled periods with per-period options (X Days count, Work Days and Work Hours) nested directly below their checkboxes
 - **Tag Editor** — Tree view, create/edit/delete/favorite, "+" for child tags
 - **Saved Locations** — Add, label, and set a default location for use across the editor and dashboard weather

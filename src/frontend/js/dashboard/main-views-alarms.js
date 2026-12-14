@@ -560,6 +560,10 @@ function _buildSaAlarmCard(card, id, data) {
       _updateIndependentAlert(id, data);
     },
     onDelete: function() { _deleteIndependentAlert(id); },
+    onSoundChange: function(soundId) {
+      data.sound = soundId;
+      _updateIndependentAlert(id, data);
+    },
     snoozeKey: snoozeKey,
     snoozeRegistry: _snoozeRegistry,
     getSnoozeMs: _sharedGetSnoozeMs,
@@ -620,6 +624,7 @@ function _buildSaTimerCard(card, id, data) {
   nameRow.appendChild(loopLbl);
   nameRow.appendChild(delBtn);
   card.appendChild(nameRow);
+  card.appendChild(cwocBuildAlertSoundRow('timer', data.sound, (soundId) => { data.sound = soundId; _updateIndependentAlert(id, data); }));
   nameInput.addEventListener("change", () => { data.name = nameInput.value; _updateIndependentAlert(id, data); });
 
   // Shared display area
@@ -712,7 +717,7 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
-          _sharedPlayTimer();
+          _sharedPlayTimer(data.sound);
           barFill.style.width = '100%'; barFill.style.background = ''; barText.textContent = '✓ DONE';
           _showTimerDoneModal(data.name, function() { _sharedStopTimer(); });
           if (data.loop) { setTimeout(function() { rt.remaining = data.totalSeconds || 0; startStopBtn.click(); }, 1500); }
@@ -771,12 +776,12 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
-          _sharedPlayTimer();
+          _sharedPlayTimer(data.sound);
           barFill.style.width = '100%';
           barFill.style.background = '';
           barText.textContent = '✓ DONE';
           _showTimerDoneModal(data.name, () => { _sharedStopTimer(); });
-          syncSend('timer_fired', { timerName: data.name, alertId: id });
+          syncSend('timer_fired', { timerName: data.name, alertId: id, sound: data.sound || '' });
           if (data.loop) {
             setTimeout(() => {
               rt.remaining = data.totalSeconds || 0;

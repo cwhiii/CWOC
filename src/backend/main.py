@@ -225,6 +225,8 @@ from src.backend.migrations import (
     migrate_add_sync_version_triggers,
     migrate_repair_sync_state,
     migrate_fix_sent_email_draft_tags,
+    migrate_add_sound_library,
+    migrate_standardize_quick_reminder_alerts,
     run_once,
 )
 
@@ -359,6 +361,8 @@ except Exception as _se:
 
 # One-time cleanup: fix sent emails that still have CWOC_System/Email/Drafts tag
 run_once(migrate_fix_sent_email_draft_tags)
+run_once(migrate_add_sound_library)
+run_once(migrate_standardize_quick_reminder_alerts)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -397,6 +401,7 @@ from src.backend.routes.docs import router as docs_router
 from src.backend.routes.client_log import router as client_log_router
 from src.backend.routes.backup import router as backup_router, start_backup_scheduler
 from src.backend.routes.badges import router as badges_router
+from src.backend.routes.sounds import router as sounds_router
 
 app.include_router(auth_router)
 app.include_router(users_router)
@@ -430,6 +435,7 @@ app.include_router(docs_router)
 app.include_router(client_log_router)
 app.include_router(backup_router)
 app.include_router(badges_router)
+app.include_router(sounds_router)
 
 # ── Bundle reclassification is triggered by rule changes, not on startup ──
 # Triggers: rule update (PUT), rule association (POST), bundle delete (DELETE)

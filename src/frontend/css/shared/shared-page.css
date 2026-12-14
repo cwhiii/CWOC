@@ -2410,3 +2410,120 @@ body[data-page-title="Maps View"] .maps-mode-toggle-header {
     align-items: center;
     justify-content: center;
 }
+
+/* ── Settings → Sounds section (settings-sounds.js) ── */
+.cwoc-sound-library-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.cwoc-sound-lib-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 8px;
+    background: rgba(255, 248, 225, 0.6);
+    border: 1px solid #c8b896;
+    border-radius: 4px;
+    color: #1a1208;
+    font-size: 15px;
+}
+.cwoc-sound-lib-name {
+    flex: 1 1 140px;
+    min-width: 0;
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+.cwoc-sound-kind-badge {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    font-size: 14px;
+    color: #1a1208;
+    background: #e8dcc8;
+    border: 1px solid #a0522d;
+    border-radius: 10px;
+}
+.cwoc-sound-lib-size {
+    flex: 0 0 auto;
+    min-width: 3.5em;
+    font-size: 14px;
+    color: #1a1208;
+}
+.cwoc-sound-lib-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+.cwoc-sound-lib-btn {
+    min-height: 36px;
+    font-size: 14px;
+}
+.cwoc-sound-library-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.cwoc-sound-defaults-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.cwoc-sound-default-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px;
+    background: rgba(255, 248, 225, 0.6);
+    border: 1px solid #c8b896;
+    border-radius: 4px;
+    color: #1a1208;
+}
+.cwoc-sound-default-title {
+    flex: 0 0 100%;
+    font-weight: bold;
+    font-size: 15px;
+    color: #1a1208;
+}
+.cwoc-sound-default-picker {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: flex;
+}
+.cwoc-sound-default-control {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    color: #1a1208;
+}
+.cwoc-sound-default-control input[type="range"] {
+    width: 120px;
+    min-height: 32px;
+}
+.cwoc-sound-volume-value {
+    min-width: 3em;
+    text-align: right;
+    font-weight: bold;
+}
+@media (max-width: 600px) {
+    .cwoc-sound-lib-row {
+        align-items: flex-start;
+    }
+    .cwoc-sound-lib-btn {
+        min-height: 44px;
+    }
+    .cwoc-sound-default-control {
+        flex: 1 1 100%;
+    }
+    .cwoc-sound-default-control input[type="range"] {
+        flex: 1 1 auto;
+        width: auto;
+        min-height: 44px;
+    }
+}

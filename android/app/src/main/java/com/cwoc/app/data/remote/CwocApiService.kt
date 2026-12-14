@@ -18,6 +18,10 @@ import com.cwoc.app.data.remote.dto.PgpKeyResponse
 import com.cwoc.app.data.remote.dto.ReorderBundlesRequest
 import com.cwoc.app.data.remote.dto.ScheduleEmailRequest
 import com.cwoc.app.data.remote.dto.StandaloneAlertDto
+import com.cwoc.app.data.remote.dto.RenameSoundRequestDto
+import com.cwoc.app.data.remote.dto.RingtoneRequestDto
+import com.cwoc.app.data.remote.dto.SoundDto
+import com.cwoc.app.data.remote.dto.SoundsResponseDto
 import com.cwoc.app.data.remote.dto.SyncResponseDto
 import com.cwoc.app.data.remote.dto.SyncPushRequestDto
 import com.cwoc.app.data.remote.dto.SyncPushResponseDto
@@ -40,6 +44,7 @@ import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.Streaming
+import retrofit2.http.Url
 
 /**
  * Retrofit service interface for the CWOC server API.
@@ -97,6 +102,48 @@ interface CwocApiService {
         @Path("id") notificationId: String,
         @Body body: Map<String, @JvmSuppressWildcards Any?>
     ): Response<Map<String, Any?>>
+
+    // ─── Sound library endpoints ────────────────────────────────────────────
+
+    /** The whole sound library (built-ins first) plus the normalized sound settings. */
+    @GET("/api/sounds")
+    suspend fun getSounds(): Response<SoundsResponseDto>
+
+    /** Upload a sound file ("file" part) with an optional display "name" part. */
+    @Multipart
+    @POST("/api/sounds")
+    suspend fun uploadSound(
+        @Part file: MultipartBody.Part,
+        @Part name: MultipartBody.Part
+    ): Response<SoundDto>
+
+    /** Register a phone ringtone (content:// uri) as a library sound. */
+    @POST("/api/sounds/ringtone")
+    suspend fun addRingtone(
+        @Body body: RingtoneRequestDto
+    ): Response<SoundDto>
+
+    /** Rename a library sound (not allowed for built-ins). */
+    @PUT("/api/sounds/{id}")
+    suspend fun renameSound(
+        @Path("id") soundId: String,
+        @Body body: RenameSoundRequestDto
+    ): Response<Map<String, Any?>>
+
+    /** Delete a library sound (not allowed for built-ins). */
+    @DELETE("/api/sounds/{id}")
+    suspend fun deleteSound(
+        @Path("id") soundId: String
+    ): Response<Map<String, Any?>>
+
+    /**
+     * Download a sound file from a relative url such as /api/sounds/{id}/file
+     * or /static/sounds/alarm.mp3. @Url resolves it against the same base URL,
+     * so auth and the LAN/Tailscale fallback interceptors apply.
+     */
+    @Streaming
+    @GET
+    suspend fun downloadSound(@Url url: String): Response<ResponseBody>
 
     // ─── Standalone alerts endpoints ────────────────────────────────────────
 

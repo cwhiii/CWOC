@@ -153,7 +153,7 @@ interface ChitDao {
     @Query("SELECT * FROM chits WHERE deleted = 0 AND alerts IS NOT NULL AND alerts != ''")
     suspend fun getChitsWithAlerts(): List<ChitEntity>
 
-    @Query("SELECT id, title, alerts, startDatetime, endDatetime, dueDatetime, pointInTime, timezone, status, habit, habitGoal, habitSuccess FROM chits WHERE deleted = 0 AND alerts IS NOT NULL AND alerts != '' AND alerts != '[]' AND alerts != 'null'")
+    @Query("SELECT id, title, alerts, startDatetime, endDatetime, dueDatetime, pointInTime, timezone, status, habit, habitGoal, habitSuccess, recurrenceRule FROM chits WHERE deleted = 0 AND alerts IS NOT NULL AND alerts != '' AND alerts != '[]' AND alerts != 'null'")
     suspend fun getChitsWithAlertsLight(): List<ChitAlertProjection>
 
     // Phase 3 — Edge case handling queries

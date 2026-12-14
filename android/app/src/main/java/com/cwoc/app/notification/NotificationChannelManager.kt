@@ -3,8 +3,6 @@ package com.cwoc.app.notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import android.media.AudioAttributes
-import android.media.RingtoneManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,11 +17,17 @@ class NotificationChannelManager @Inject constructor(
 ) {
 
     companion object {
-        const val CHANNEL_ID_ALARMS = "cwoc_alarms"
-        const val CHANNEL_ID_REMINDERS = "cwoc_reminders"
-        const val CHANNEL_ID_TIMERS = "cwoc_timers"
+        // Sound library: the app plays the chosen sound itself (SoundPlayer), so these channels
+        // are silent (vibration only). A channel's sound can't be changed after creation, hence
+        // the "_v2" ids; the old channels (which played the phone's tone) are deleted.
+        const val CHANNEL_ID_ALARMS = "cwoc_alarms_v2"
+        const val CHANNEL_ID_REMINDERS = "cwoc_reminders_v2"
+        const val CHANNEL_ID_TIMERS = "cwoc_timers_v2"
         const val CHANNEL_ID_SYNC_SERVICE = "cwoc_sync_service"
-        const val CHANNEL_ID_EMAIL = "cwoc_email"
+        const val CHANNEL_ID_EMAIL = "cwoc_email_v2"
+        /** Low-importance channel for the "ringing — Stop" foreground-service notification. */
+        const val CHANNEL_ID_SOUND_PLAYBACK = "cwoc_sound_playback"
+        private val LEGACY_CHANNEL_IDS = listOf("cwoc_alarms", "cwoc_reminders", "cwoc_timers", "cwoc_email")
     }
 
     /**
@@ -36,11 +40,16 @@ class NotificationChannelManager @Inject constructor(
         val notificationManager =
             context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        val defaultAlarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        val alarmAudioAttributes = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .build()
+        // Remove the old channels that played the phone's tone
+        LEGACY_CHANNEL_IDS.forEach { legacyId ->
+            try {
+                if (notificationManager.getNotificationChannel(legacyId) != null) {
+                    notificationManager.deleteNotificationChannel(legacyId)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_CHANNELS", "Failed to delete legacy channel $legacyId: ${e.message}", e)
+            }
+        }
 
         // Alarms channel — high importance, sound + vibration
         val alarmsChannel = NotificationChannel(
@@ -48,9 +57,9 @@ class NotificationChannelManager @Inject constructor(
             "Alarms",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "High-priority alarm notifications with sound and vibration"
+            description = "High-priority alarm notifications (the sound is played by CWOC, see Settings → Sounds)"
             enableVibration(true)
-            setSound(defaultAlarmSound, alarmAudioAttributes)
+            setSound(null, null)
         }
 
         // Reminders channel — default importance, default notification sound
@@ -59,8 +68,9 @@ class NotificationChannelManager @Inject constructor(
             "Reminders",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Reminder notifications"
+            description = "Reminder notifications (the sound is played by CWOC, see Settings → Sounds)"
             enableVibration(true)
+            setSound(null, null)
         }
 
         // Timers channel — high importance, sound + vibration
@@ -69,9 +79,9 @@ class NotificationChannelManager @Inject constructor(
             "Timers",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Timer notifications with sound and vibration"
+            description = "Timer notifications (the sound is played by CWOC, see Settings → Sounds)"
             enableVibration(true)
-            setSound(defaultAlarmSound, alarmAudioAttributes)
+            setSound(null, null)
         }
 
         // Sync Service channel — silent, minimal visual presence
@@ -90,12 +100,23 @@ class NotificationChannelManager @Inject constructor(
             "Email",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Notifications for new email arrivals"
+            description = "Notifications for new email arrivals (the sound is played by CWOC, see Settings → Sounds)"
             enableVibration(true)
+            setSound(null, null)
+        }
+        // Sound playback channel — shown while a looping alarm/timer sound is ringing
+        val soundPlaybackChannel = NotificationChannel(
+            CHANNEL_ID_SOUND_PLAYBACK,
+            "Ringing",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shown while an alarm or timer sound is ringing, with a Stop button"
+            setShowBadge(false)
+            setSound(null, null)
         }
 
         notificationManager.createNotificationChannels(
-            listOf(alarmsChannel, remindersChannel, timersChannel, syncServiceChannel, emailChannel)
+            listOf(alarmsChannel, remindersChannel, timersChannel, syncServiceChannel, emailChannel, soundPlaybackChannel)
         )
     }
 }

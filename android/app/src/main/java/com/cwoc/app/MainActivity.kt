@@ -157,6 +157,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Tapping a ringing alarm/timer notification silences it (sound library)
+        intent.getStringExtra("stop_sound_key")?.let {
+            intent.removeExtra("stop_sound_key")
+            com.cwoc.app.notification.AlarmSoundPlayer.stop(this, it)
+        }
         val navigateTo = intent.getStringExtra("navigate_to")
         if (navigateTo != null) {
             intent.removeExtra("navigate_to")
@@ -240,6 +245,12 @@ class MainActivity : ComponentActivity() {
         // Emit initial navigate_to from the launching intent (cold start from notification/widget).
         // Only on a fresh launch: on rotation Android recreates the activity with the
         // original intent (removeExtra below isn't kept), which re-navigated the user.
+        if (savedInstanceState == null) {
+            intent?.getStringExtra("stop_sound_key")?.let {
+                intent?.removeExtra("stop_sound_key")
+                com.cwoc.app.notification.AlarmSoundPlayer.stop(this, it)
+            }
+        }
         val initialNavigateTo = if (savedInstanceState == null) intent?.getStringExtra("navigate_to") else null
         if (initialNavigateTo != null) {
             intent?.removeExtra("navigate_to")
@@ -1118,8 +1129,14 @@ private fun CwocApp(
                                 "unit" to "minutes",
                                 "atTarget" to true,
                                 "afterTarget" to false,
-                                "targetType" to "point"
-                            )
+                                "targetType" to "point",
+                                // Same standard "At point in time" alert as the editor and web Quick Reminder
+                                "only_if_undone" to true,
+                                "message" to ""
+                            ).let { base ->
+                                // Sound library choice for this reminder (omitted = default)
+                                if (reminderData.sound.isNullOrBlank()) base else base + ("sound" to reminderData.sound)
+                            }
                         ))
                         val now = java.time.Instant.now().toString()
                         val entity = com.cwoc.app.data.local.entity.ChitEntity(
@@ -1192,7 +1209,9 @@ private fun CwocApp(
                             "time" to alarmData.time,
                             "days" to alarmData.days,
                             "enabled" to true
-                        )
+                        ).let { base ->
+                            if (alarmData.sound.isNullOrBlank()) base else base + ("sound" to alarmData.sound)
+                        }
                         val result = standaloneAlertRepository.create(
                             type = "alarm",
                             name = alarmData.name.ifBlank { null },
@@ -1213,7 +1232,9 @@ private fun CwocApp(
                         val data = mapOf<String, Any?>(
                             "totalSeconds" to totalSeconds,
                             "loop" to timerData.loop
-                        )
+                        ).let { base ->
+                            if (timerData.sound.isNullOrBlank()) base else base + ("sound" to timerData.sound)
+                        }
                         val result = standaloneAlertRepository.create(
                             type = "timer",
                             name = timerData.name.ifBlank { null },

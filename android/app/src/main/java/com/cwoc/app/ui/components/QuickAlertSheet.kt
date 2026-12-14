@@ -1,6 +1,7 @@
 package com.cwoc.app.ui.components
 
 import androidx.compose.foundation.clickable
+import com.cwoc.app.sound.SoundCategory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,7 +71,8 @@ private enum class QuickAlertType(val label: String) {
 data class ReminderData(
     val title: String,
     val date: String,   // YYYY-MM-DD
-    val time: String    // HH:mm
+    val time: String,   // HH:mm
+    val sound: String? = null  // sound library id; null = default
 )
 
 /**
@@ -79,7 +81,8 @@ data class ReminderData(
 data class AlarmData(
     val name: String,
     val time: String,           // HH:mm
-    val days: List<String>      // e.g. ["Mon", "Tue"]
+    val days: List<String>,     // e.g. ["Mon", "Tue"]
+    val sound: String? = null   // sound library id; null = default
 )
 
 /**
@@ -90,7 +93,8 @@ data class TimerData(
     val hours: Int,
     val minutes: Int,
     val seconds: Int,
-    val loop: Boolean
+    val loop: Boolean,
+    val sound: String? = null   // sound library id; null = default
 )
 
 /**
@@ -198,14 +202,16 @@ fun QuickAlertSheet(
                 onSaveReminder(ReminderData(
                     title = reminderTitle.trim(),
                     date = reminderDate,
-                    time = reminderTime
+                    time = reminderTime,
+                    sound = quickSound
                 ))
             }
             QuickAlertType.ALARM -> {
                 onSaveAlarm(AlarmData(
                     name = alarmName.trim(),
                     time = alarmTime,
-                    days = alarmDays.toList()
+                    days = alarmDays.toList(),
+                    sound = quickSound
                 ))
             }
             QuickAlertType.TIMER -> {
@@ -214,7 +220,8 @@ fun QuickAlertSheet(
                     hours = timerHours.toIntOrNull() ?: 0,
                     minutes = timerMinutes.toIntOrNull() ?: 0,
                     seconds = timerSeconds.toIntOrNull() ?: 0,
-                    loop = timerLoop
+                    loop = timerLoop,
+                    sound = quickSound
                 ))
             }
             QuickAlertType.STOPWATCH -> {
@@ -262,6 +269,7 @@ fun QuickAlertSheet(
                     FilterChip(
                         selected = selectedType == type,
                         onClick = {
+                            if (selectedType != type) quickSound = null
                             selectedType = type
                             showTitleError = false
                             showDurationError = false

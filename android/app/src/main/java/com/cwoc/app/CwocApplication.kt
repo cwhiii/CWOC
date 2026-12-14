@@ -54,6 +54,8 @@ class CwocApplication : Application(), Configuration.Provider, ImageLoaderFactor
     lateinit var independentAlarmScheduler: IndependentAlarmScheduler
 
     @Inject
+    lateinit var soundLibraryRepository: com.cwoc.app.sound.SoundLibraryRepository
+    @Inject
     lateinit var prefs: SharedPreferences
 
     @Inject
@@ -149,6 +151,20 @@ class CwocApplication : Application(), Configuration.Provider, ImageLoaderFactor
             Log.e("CWOC_APP", "Failed to start IndependentAlarmScheduler: ${e.message}", e)
         }
 
+        // Sound library: load the cached library right away (alarms ring offline from it),
+        // then refresh from the server and download any new sound files in the background
+        try {
+            soundLibraryRepository.ensureCacheLoaded()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    soundLibraryRepository.refresh("app start")
+                } catch (e: Exception) {
+                    Log.e("CWOC_APP", "Sound library refresh failed: ${e.message}", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("CWOC_APP", "Failed to start sound library: ${e.message}", e)
+        }
         // Register AppLifecycleObserver to ensure SyncForegroundService is running
         // whenever the app comes to the foreground (recovery from system kill)
         try {

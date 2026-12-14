@@ -5110,6 +5110,95 @@ def _schema_migrations_conn():
     return conn
 
 
+def migrate_add_sound_library():
+    """Sound library: a `sounds` table (uploaded files + phone ringtones) and
+    the settings.sound_settings JSON column (category defaults, volume, ramp-up).
+    See src/backend/routes/sounds.py."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS sounds (
+                id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,          -- 'upload' or 'ringtone'
+                stored_name TEXT,            -- file name under data/sounds/{owner_id}/ (upload only)
+                mime TEXT,
+                size_bytes INTEGER,
+                uri TEXT,                    -- Android content:// uri (ringtone only)
+                created_datetime TEXT,
+                modified_datetime TEXT
+            )
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_sounds_owner ON sounds(owner_id)")
+        cursor.execute("PRAGMA table_info(settings)")
+        settings_cols = {row[1] for row in cursor.fetchall()}
+        if "sound_settings" not in settings_cols:
+            cursor.execute("ALTER TABLE settings ADD COLUMN sound_settings TEXT")
+            logger.info("Added sound_settings column to settings table")
+        conn.commit()
+        logger.info("Sound library table ready")
+    except Exception as e:
+        logger.error(f"Error in migrate_add_sound_library: {str(e)}")
+        raise
+    finally:
+        conn.close()
+
+
+def migrate_standardize_quick_reminder_alerts():
+    """Rewrite old Quick Reminder alerts in the standard notification format.
+
+    Web Quick Reminder used to save {_type:"notification", time:"HH:MM", name,
+    enabled} with no value/unit, which no notification checker (web or app)
+    could fire. Convert them to the standard "At point in time" alert the
+    editor writes. Each changed chit gets a new sync_version so the Android
+    app re-syncs it.
+    """
+    import json as _json
+    from src.backend.db import get_next_sync_version
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, alerts FROM chits WHERE alerts LIKE '%notification%' AND alerts LIKE '%\"time\"%'")
+        changed = 0
+        for chit_id, alerts_raw in cursor.fetchall():
+            try:
+                alerts = _json.loads(alerts_raw) if alerts_raw else []
+            except Exception as e:
+                logger.error(f"migrate_standardize_quick_reminder_alerts: bad alerts JSON on chit {chit_id}: {e}")
+                continue
+            if not isinstance(alerts, list):
+                continue
+            touched = False
+            for alert in alerts:
+                if not isinstance(alert, dict) or alert.get("_type") != "notification":
+                    continue
+                no_offset = alert.get("value") in (None, "") and not alert.get("unit")
+                if alert.get("time") and no_offset:
+                    for key in ("time", "name", "enabled"):
+                        alert.pop(key, None)
+                    alert.update({"value": 0, "unit": "minutes", "atTarget": True, "afterTarget": False,
+                                  "targetType": "point", "only_if_undone": True})
+                    alert.setdefault("message", "")
+                    if not alert.get("sound"):
+                        alert.pop("sound", None)
+                    touched = True
+            if touched:
+                cursor.execute(
+                    "UPDATE chits SET alerts = ?, sync_version = ? WHERE id = ?",
+                    (_json.dumps(alerts), get_next_sync_version(cursor), chit_id),
+                )
+                changed += 1
+        conn.commit()
+        logger.info(f"Standardized Quick Reminder alerts on {changed} chit(s)")
+    except Exception as e:
+        logger.error(f"Error in migrate_standardize_quick_reminder_alerts: {str(e)}")
+        raise
+    finally:
+        conn.close()
+
+
 def run_once(migration, name=None):
     """Run a one-off migration unless the ledger says it already ran.
 

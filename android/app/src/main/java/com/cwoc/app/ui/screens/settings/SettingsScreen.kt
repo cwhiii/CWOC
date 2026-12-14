@@ -126,7 +126,7 @@ fun SettingsScreen(
     LaunchedEffect(deepLinkTab, isAdmin) {
         if (deepLinkTab != null) {
             val targetIndex = when (deepLinkTab.lowercase()) {
-                "general" -> 0
+                "general", "sounds" -> 0
                 "views" -> 1
                 "collections" -> 2
                 "email" -> 3

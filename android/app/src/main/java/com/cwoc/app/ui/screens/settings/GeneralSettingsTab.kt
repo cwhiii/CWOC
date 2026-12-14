@@ -873,6 +873,17 @@ fun GeneralSettingsTab(
         Spacer(modifier = Modifier.height(16.dp))
 
         // =====================================================================
+        // 9b. Sounds (sectionId: "general_sounds") — sound library + defaults
+        // =====================================================================
+        CollapsibleSection(
+            title = "🔊 Sounds",
+            sectionId = "general_sounds",
+            defaultExpanded = false
+        ) {
+            SoundsSettingsSection()
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        // =====================================================================
         // 10. Custom Filters & Sorting (sectionId: "general_custom_filters")
         // =====================================================================
         CustomFiltersSection(

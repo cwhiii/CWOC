@@ -4,7 +4,7 @@
  * Manages the full alerts system within the editor: rendering all four alert
  * types (alarms, timers, stopwatches, notifications), CRUD operations for each,
  * the alarm checker that fires at scheduled times, notification scheduling,
- * default notification auto-population, and sound playback.
+ * and default notification auto-population. Sound playback is in shared-sounds.js.
  *
  * Depends on: shared.js (setSaveButtonUnsaved, getCachedSettings, cwocPlayAudio,
  *             syncSend, _sharedPlayTimer, _sharedStopTimer, _sharedStopAlarm,
@@ -43,29 +43,8 @@ function _fmtAlarmTime(time24) {
 }
 
 // ── Sound helpers ────────────────────────────────────────────────────────────
-let _alarmAudio = null;
-let _timerAudio = null;
-
-function _playAlarmSound() {
-  if (!_alarmAudio) {
-    _alarmAudio = new Audio("/static/sounds/alarm.mp3");
-  }
-  _alarmAudio.loop = true;
-  cwocPlayAudio(_alarmAudio, { loop: true });
-}
-
-function _stopAlarmSound() {
-  if (_alarmAudio) cwocStopAudio(_alarmAudio);
-}
-
-function _playTimerSound() {
-  if (!_timerAudio) {
-    _timerAudio = new Audio("/static/sounds/timer.mp3");
-  }
-  _timerAudio.loop = true;
-  cwocPlayAudio(_timerAudio, { loop: true });
-}
-
+// Playback lives in shared-sounds.js (cwocSoundPlay) via _sharedPlayAlarm /
+// _sharedPlayTimer in shared-alarms.js. Each alert carries its own `sound` id.
 // ── Alarm checker — runs every second ───────────────────────────────────────
 let _alarmCheckerInterval = null;
 const _triggeredAlarms = new Set(); // "idx-HH:MM-dayAbbr"
@@ -101,8 +80,8 @@ function _checkAlarms() {
     _triggeredAlarms.add(key);
 
     // Fire alarm
-    _playAlarmSound();
-    _showAlarmAlert(alarm, () => _stopAlarmSound());
+    _sharedPlayAlarm(alarm.sound);
+    _showAlarmAlert(alarm, () => _sharedStopAlarm());
 
     // Request browser notification
     if (Notification.permission === "granted") {
@@ -184,7 +163,8 @@ function _checkNotificationAlerts() {
       return;
     }
 
-    if (!n.value || !n.unit) return;
+    // Only timed notifications (weather is above; on_desktop fires on page open)
+    if (!CWOC_NOTIF_UNIT_MS[(cwocNormalizeNotificationAlert(n) || {}).unit]) return;
 
     // Skip habit notifications if goal already met and only_if_undone is set
     if (isHabit && n.only_if_undone !== false) {
@@ -194,46 +174,17 @@ function _checkNotificationAlerts() {
       if (success >= goal) return;
     }
 
-    // Convert to milliseconds — "at" mode uses 0 offset
-    const unitMs = { minutes: 60000, hours: 3600000, days: 86400000, weeks: 604800000 };
-    const offsetMs = n.atTarget ? 0 : (n.value * (unitMs[n.unit] || 60000));
-
-    let targetDate = null;
-
-    if (n.targetType === "cycle" && isHabit) {
-      // Calculate end of current habit cycle period
-      targetDate = _getHabitCycleEnd();
-    } else {
-      // Resolve target datetime based on targetType
-      const targetType = n.targetType || (dueVal && !startVal ? "due" : "start");
-      let targetStr = null;
-      if (targetType === "end") {
-        targetStr = endVal || startVal;
-      } else if (targetType === "point") {
-        // Build point-in-time datetime from date + time fields
-        if (pitDateVal) {
-          var pitIso = pitDateVal;
-          if (pitTimeVal) pitIso += 'T' + pitTimeVal + ':00';
-          else pitIso += 'T00:00:00';
-          targetStr = pitIso;
-        }
-      } else if (targetType === "due") {
-        targetStr = dueVal || startVal;
-      } else {
-        targetStr = startVal || dueVal;
-      }
-      if (!targetStr) return;
-      targetDate = new Date(targetStr);
-    }
-
-    if (!targetDate || isNaN(targetDate.getTime())) return;
-
-    // at = exactly at target, before = target - offset, after = target + offset
-    const fireAt = n.atTarget
-      ? targetDate
-      : n.afterTarget
-      ? new Date(targetDate.getTime() + offsetMs)
-      : new Date(targetDate.getTime() - offsetMs);
+    // Shared timing rules (shared-alarms.js) — same as the dashboard checker.
+    // Point in time comes from the editor's date + time fields.
+    const targets = {
+      start: startVal,
+      end: endVal,
+      due: dueVal,
+      point: pitDateVal ? pitDateVal + 'T' + (pitTimeVal || '00:00') + ':00' : '',
+      cycleEnd: (n.targetType === "cycle" && isHabit) ? _getHabitCycleEnd() : null
+    };
+    const fireAt = cwocNotificationFireTime(n, targets);
+    if (!fireAt) return;
     const now = new Date();
 
     // Fire if we're within 30 seconds past the fire time
@@ -243,8 +194,7 @@ function _checkNotificationAlerts() {
       if (_firedNotifications.has(key)) return;
       _firedNotifications.add(key);
 
-      const timingLabel = _notifTimingLabel(n);
-      const msg = `${n.value} ${n.unit} ${timingLabel}: "${title}"`;
+      const msg = `${cwocNotificationTimingLabel(n, targets)}: "${title}"`;
       _fireNotificationAlert(msg, n, idx);
     }
   });
@@ -413,6 +363,8 @@ function _notifTimingLabel(n) {
 }
 
 function _fireNotificationAlert(msg, notif, notifIdx) {
+  // Reminder sound: the notification's own sound, else the notifications default (plays once)
+  cwocSoundPlay('notification', (notif && notif.sound) || '');
   if (Notification.permission === "granted") {
     var _reminderNotif = new Notification("📢 Reminder", { body: msg });
     _reminderNotif.onclick = function() { window.focus(); };
@@ -437,7 +389,8 @@ function _alertsFromChit(chit) {
     if (a._type === "alarm") window._alertsData.alarms.push(a);
     else if (a._type === "timer") window._alertsData.timers.push(a);
     else if (a._type === "stopwatch") window._alertsData.stopwatches.push(a);
-    else if (a._type === "notification") window._alertsData.notifications.push(a);
+    // Old Quick Reminder alerts load as standard "At point in time" notifications
+    else if (a._type === "notification") window._alertsData.notifications.push(cwocNormalizeNotificationAlert(a));
   });
 
   renderAllAlerts();
@@ -502,6 +455,10 @@ function renderAlarmsContainer() {
       },
       onToggle: function() { toggleAlarmEnabled(idx); },
       onDelete: function() { deleteAlarmItem(idx); },
+      onSoundChange: function(soundId) {
+        window._alertsData.alarms[idx].sound = soundId;
+        setSaveButtonUnsaved();
+      },
       onDeleteAfterDismissChange: function(val) {
         window._alertsData.alarms[idx].delete_after_dismiss = val;
         setSaveButtonUnsaved();
@@ -876,6 +833,12 @@ function renderNotificationsContainer() {
     }
 
     row.appendChild(delBtn);
+    if (!isUnset) {
+      row.appendChild(cwocBuildAlertSoundRow('notification', n.sound, function(soundId) {
+        window._alertsData.notifications[idx].sound = soundId;
+        setSaveButtonUnsaved();
+      }));
+    }
     c.appendChild(row);
   });
 }
@@ -1161,6 +1124,7 @@ function addAlarm() {
   if (!time) { cwocToast("Please enter a time for the alarm.", "error"); return; }
   const alarm = { _type: "alarm", name, time, recurrence, days, enabled: true };
   if (_editingAlarmIdx !== null) {
+    alarm.sound = window._alertsData.alarms[_editingAlarmIdx].sound || '';
     window._alertsData.alarms[_editingAlarmIdx] = alarm;
     _editingAlarmIdx = null;
   } else {
@@ -1238,6 +1202,7 @@ function addTimer() {
   if (totalSeconds <= 0) { cwocToast("Please enter a duration greater than 0.", "error"); return; }
   const timer = { _type: "timer", name, totalSeconds, loop };
   if (_editingTimerIdx !== null) {
+    timer.sound = window._alertsData.timers[_editingTimerIdx].sound || '';
     window._alertsData.timers[_editingTimerIdx] = timer;
     _editingTimerIdx = null;
   } else {
@@ -1487,6 +1452,10 @@ function renderTimersContainer() {
     nameRow.appendChild(loopLbl);
     nameRow.appendChild(delBtn);
     wrap.appendChild(nameRow);
+    wrap.appendChild(cwocBuildAlertSoundRow('timer', timer.sound, function(soundId) {
+      window._alertsData.timers[idx].sound = soundId;
+      setSaveButtonUnsaved();
+    }));
 
     // Shared display area
     const displayArea = document.createElement("div");
@@ -1616,17 +1585,17 @@ function renderTimersContainer() {
             startStopBtn.textContent = "▶ Start";
             rt.remaining = 0;
             // Use shared audio so dismiss stops the right one
-            if (typeof _sharedPlayTimer === 'function') { _sharedPlayTimer(); } else { _playTimerSound(); }
+            _sharedPlayTimer(window._alertsData.timers[idx].sound);
             barFill.style.width = '100%';
             barFill.style.background = '';
             barText.textContent = '✓ DONE';
             var timerName = window._alertsData.timers[idx].name || 'Timer';
             var _chitId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
             if (typeof _sharedShowAlertModal === 'function') {
-              _sharedShowAlertModal({ icon: '⏱️', title: timerName, subtitle: "Time's up!", chitId: _chitId, onDismiss: function() { _sharedStopTimer(); _sharedStopAlarm(); if (_timerAudio) { _timerAudio.pause(); _timerAudio.currentTime = 0; } if (_alarmAudio) { _alarmAudio.pause(); _alarmAudio.currentTime = 0; } }, showSnooze: false });
+              _sharedShowAlertModal({ icon: '⏱️', title: timerName, subtitle: "Time's up!", chitId: _chitId, onDismiss: function() { _sharedStopTimer(); _sharedStopAlarm(); }, showSnooze: false });
             }
             // Sync to other devices
-            if (typeof syncSend === 'function') syncSend('timer_fired', { timerName: timerName, chitId: _chitId });
+            if (typeof syncSend === 'function') syncSend('timer_fired', { timerName: timerName, chitId: _chitId, sound: window._alertsData.timers[idx].sound || '' });
             if (window._alertsData.timers[idx].loop) {
               setTimeout(() => {
                 rt.remaining = window._alertsData.timers[idx].totalSeconds;

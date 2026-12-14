@@ -46,7 +46,13 @@ data class WebSocketMessage(
     val serverVersion: Int? = null,
     /** Alert keys for alert_dismissed / alert_snoozed (web format, e.g. "{chitId}-{alertIndex}"). */
     val snoozeKey: String? = null,
-    val triggerKey: String? = null
+    val triggerKey: String? = null,
+    /** "email_sync" on chits_changed broadcasts caused by an email check. */
+    val source: String? = null,
+    /** Number of new emails in the batch (chits_changed with source email_sync). */
+    val newCount: Int? = null,
+    /** Account id → new message count (chits_changed with source email_sync). */
+    val newByAccount: Map<String, Int>? = null
 )
 
 /**
@@ -421,7 +427,14 @@ class WebSocketClientImpl @Inject constructor(
                 id = json.optString("id", null),
                 serverVersion = if (json.has("server_version")) json.optInt("server_version") else null,
                 snoozeKey = json.optString("snoozeKey", null),
-                triggerKey = json.optString("triggerKey", null)
+                triggerKey = json.optString("triggerKey", null),
+                source = json.optString("source", null),
+                newCount = if (json.has("new_count")) json.optInt("new_count") else null,
+                newByAccount = json.optJSONObject("new_by_account")?.let { obj ->
+                    val result = mutableMapOf<String, Int>()
+                    obj.keys().forEach { accountId -> result[accountId] = obj.optInt(accountId, 0) }
+                    result
+                }
             )
         } catch (e: Exception) {
             Log.w(TAG, "Failed to parse WebSocket message: $text", e)

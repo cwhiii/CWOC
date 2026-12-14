@@ -184,8 +184,19 @@ function _emailModalEditAccount(idx) {
     '<div class="setting-inline"><label>SMTP Host</label><input type="text" id="eaModalSmtpHost" value="' + _escapeAttr(acct.smtp_host || 'smtp.gmail.com') + '" style="flex:1;min-width:0;" /></div>' +
     '<div class="setting-inline"><label>SMTP Port</label><input type="number" id="eaModalSmtpPort" value="' + (acct.smtp_port || 587) + '" style="width:80px;" /></div>' +
     '<div class="setting-inline"><label>SMTP Security</label><select id="eaModalSmtpSecurity" style="width:auto;"><option value="starttls"' + (smtpSec === 'starttls' ? ' selected' : '') + '>STARTTLS</option><option value="ssl"' + (smtpSec === 'ssl' ? ' selected' : '') + '>SSL/TLS</option><option value="none"' + (smtpSec === 'none' ? ' selected' : '') + '>None</option></select></div>' +
+    '<div class="setting-inline"><label>🔊 New mail sound</label><div id="eaModalSoundHost" class="cwoc-sound-host"></div></div>' +
     '<p class="setting-hint" style="margin-top:6px;">OAuth2 is not currently supported. Use app passwords for providers that require it.</p>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;"><button type="button" class="standard-button" onclick="_emailModalTestConnection()">🔌 Test Connection</button><span id="eaModalTestResult" style="font-size:0.85em;"></span></div>';
+  // New-mail sound: the shared sound picker, stored as the account's `sound`
+  var soundHost = document.getElementById('eaModalSoundHost');
+  if (soundHost) {
+    soundHost.appendChild(cwocBuildSoundPicker({
+      category: 'email',
+      value: acct.sound || '',
+      ariaLabel: 'New mail sound',
+      onChange: function(soundId) { acct.sound = soundId; setSaveButtonUnsaved(); }
+    }));
+  }
 }
 
 /** Go back to the list view from the edit view */
@@ -291,7 +302,7 @@ function _collectEmailAccountsSettings() {
   var accounts = [];
   _emailAccounts.forEach(function(acct) {
     if (!acct.email || !acct.email.trim()) return;
-    var obj = { id: acct.id || _generateAccountId(), nickname: (acct.nickname || '').trim(), email: acct.email.trim(), display_name: (acct.display_name || '').trim(), imap_host: (acct.imap_host || 'imap.gmail.com').trim(), imap_port: acct.imap_port || 993, imap_security: acct.imap_security || 'ssl', smtp_host: (acct.smtp_host || 'smtp.gmail.com').trim(), smtp_port: acct.smtp_port || 587, smtp_security: acct.smtp_security || 'starttls', username: (acct.username || '').trim(), max_pull: sharedMaxPull, check_interval: sharedCheckInterval, signature: sharedSignature };
+    var obj = { id: acct.id || _generateAccountId(), nickname: (acct.nickname || '').trim(), email: acct.email.trim(), display_name: (acct.display_name || '').trim(), imap_host: (acct.imap_host || 'imap.gmail.com').trim(), imap_port: acct.imap_port || 993, imap_security: acct.imap_security || 'ssl', smtp_host: (acct.smtp_host || 'smtp.gmail.com').trim(), smtp_port: acct.smtp_port || 587, smtp_security: acct.smtp_security || 'starttls', username: (acct.username || '').trim(), max_pull: sharedMaxPull, check_interval: sharedCheckInterval, signature: sharedSignature, sound: acct.sound || '' };
     if (acct.password) obj.password = acct.password;
     accounts.push(obj);
   });

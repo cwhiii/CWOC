@@ -90,6 +90,9 @@ def get_settings(user_id: str, request: Request):
         settings["autosave_mobile"] = settings.get("autosave_mobile", "0")
         settings["custom_view_filters"] = deserialize_json_field(settings.get("custom_view_filters"))
         settings["hidden_views"] = deserialize_json_field(settings.get("hidden_views"))
+        # Sound library defaults/volume/ramp, merged over the built-in defaults
+        from src.backend.routes.sounds import normalize_sound_settings
+        settings["sound_settings"] = normalize_sound_settings(settings.get("sound_settings"))
         settings["kiosk_selected_tags"] = deserialize_json_field(settings.get("kiosk_selected_tags"))
         settings["omni_layout"] = deserialize_json_field(settings.get("omni_layout"))
         settings["omni_locked_filters"] = deserialize_json_field(settings.get("omni_locked_filters"))
@@ -309,7 +312,7 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
         "tags", "default_filters", "custom_colors", "visual_indicators",
         "chit_options", "default_notifications", "kiosk_users", "shared_tags",
         "recent_tags", "custom_view_filters", "hidden_views", "kiosk_selected_tags",
-        "omni_layout", "omni_locked_filters",
+        "omni_layout", "omni_locked_filters", "sound_settings",
     }
 
     # All valid settings columns (excluding user_id which is the key)
@@ -348,6 +351,7 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
         "email_block_tracking_pixels", "email_external_content",
         "email_read_receipts", "email_undo_send_delay", "email_group_by",
         "email_esc_quick_exit",
+        "sound_settings",
     }
 
     conn = None
@@ -380,6 +384,9 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
                     update_dict[key] = serialize_json_field(value)
                 else:
                     update_dict[key] = value
+            elif key == "sound_settings" and value is not None:
+                from src.backend.routes.sounds import normalize_sound_settings
+                update_dict[key] = serialize_json_field(normalize_sound_settings(value))
             elif key in JSON_FIELDS and value is not None:
                 update_dict[key] = serialize_json_field(value)
             elif key == "email_account" and value is not None:
@@ -469,6 +476,11 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
                 logger.info(f"Chit cache invalidated for user '{authenticated_user_id}' due to tag rename")
             except Exception as e:
                 logger.error(f"Failed to invalidate chit cache on tag rename: {str(e)}")
+
+        # Sound defaults/volume/ramp or an inbox's sound changed — tell every tab/device
+        if "sound_settings" in update_dict or "email_accounts" in update_dict:
+            from src.backend.routes.sounds import broadcast_sounds_changed
+            broadcast_sounds_changed("settings")
 
         # Auto-prune audit log if limits changed
         try:

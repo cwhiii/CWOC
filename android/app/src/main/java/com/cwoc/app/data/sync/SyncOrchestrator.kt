@@ -40,7 +40,9 @@ class SyncOrchestrator @Inject constructor(
     private val syncEngine: SyncEngine,
     private val syncMetadataDao: SyncMetadataDao,
     private val apiService: com.cwoc.app.data.remote.CwocApiService,
-    private val standaloneAlertRepository: com.cwoc.app.data.repository.StandaloneAlertRepository
+    private val standaloneAlertRepository: com.cwoc.app.data.repository.StandaloneAlertRepository,
+    private val soundLibraryRepository: com.cwoc.app.sound.SoundLibraryRepository,
+    private val emailSoundCoordinator: com.cwoc.app.sound.EmailSoundCoordinator
 ) {
 
     companion object {
@@ -100,6 +102,8 @@ class SyncOrchestrator @Inject constructor(
                     // Independent alerts aren't in the chit sync — refresh them so
                     // IndependentAlarmScheduler rings what was set up on web
                     scope.launch { refreshStandaloneAlerts("reconnect") }
+                    // Sound library + defaults may have changed while disconnected
+                    scope.launch { soundLibraryRepository.refresh("reconnect") }
                 }
                 wasConnected = connected
             }
@@ -184,6 +188,30 @@ class SyncOrchestrator @Inject constructor(
             return
         }
 
+        // Sound library changed (upload/rename/delete/ringtone) — refresh the cache and files
+        if (message.type == "sounds_changed") {
+            scope.launch { soundLibraryRepository.refresh("ws sounds_changed") }
+            return
+        }
+        // Settings may carry new sound defaults; the normal sync below still runs for them
+        if (message.type == "settings_changed") {
+            scope.launch { soundLibraryRepository.refresh("ws settings_changed") }
+        }
+        // New mail from an email check: ring each inbox's sound once (de-duplicated against
+        // the app's own sync, which finds the same messages)
+        if (message.type == "chits_changed" && message.source == "email_sync") {
+            val byAccount = message.newByAccount.orEmpty()
+            Log.d(TAG, "email_sync broadcast: new_count=${message.newCount}, new_by_account=$byAccount")
+            if (byAccount.isNotEmpty()) {
+                scope.launch {
+                    try {
+                        emailSoundCoordinator.onNewMailFromWebSocket(byAccount)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "New-mail sound (websocket) failed for $byAccount: ${e.javaClass.simpleName}: ${e.message}", e)
+                    }
+                }
+            }
+        }
         if (message.type !in SYNC_TRIGGER_TYPES) {
             Log.d(TAG, "Unrecognized WebSocket message type: ${message.type} — ignoring")
             return

@@ -13,6 +13,7 @@
             <meta name="apple-mobile-web-app-status-bar-style" content="default" />
             <link rel="stylesheet" href="/frontend/css/shared/shared-page.css" />
             <link rel="stylesheet" href="/frontend/css/shared/shared-calculator.css" />
+            <link rel="stylesheet" href="/frontend/css/shared/shared-alerts.css" />
             <link rel="stylesheet" href="/frontend/css/shared/shared-timepicker.css" />
             <link rel="stylesheet" href="/frontend/css/shared/shared-editor.css" />
             <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css" />
@@ -1531,6 +1532,18 @@
                             <div class="indicator-item"><span>📊 Custom Data</span><select name="custom_data_indicator"><option value="always">Always</option><option value="never">Never</option><option value="space">If Space</option></select></div>
                         </div>
                     </div>
+                    <div class="setting-group" id="sounds-section">
+                        <h3>🔊 Sounds</h3>
+                        <label class="setting-subheader">🎵 Sound Library</label>
+                        <div id="sound-library-list" class="cwoc-sound-library-list"></div>
+                        <div class="cwoc-sound-library-actions">
+                            <button type="button" class="standard-button" id="sound-upload-btn" onclick="cwocSoundUpload()">⬆ Upload sound</button>
+                            <span class="setting-hint" id="sound-upload-hint">Short sounds only (3 MB max).</span>
+                        </div>
+                        <label class="setting-subheader">🔔 Default Sounds</label>
+                        <p class="setting-hint">Used whenever an alarm, timer, reminder or inbox has no sound of its own. Volume is a percentage of your device volume.</p>
+                        <div id="sound-defaults-list" class="cwoc-sound-defaults-list"></div>
+                    </div>
                     <div class="setting-group">
                         <h3>Custom Filters &amp; Sorting</h3>
                         <p style="font-size:0.85em;color:#5c3317;margin:0 0 12px 0;">Set default filters and sort for each view. These apply automatically when you switch to that view.</p>
@@ -2998,6 +3011,7 @@
             <script src="/frontend/js/shared/shared-hotkeys.js"></script>
             <script src="/frontend/js/shared/shared-mobile.js"></script>
             <script src="/frontend/js/shared/shared-weather.js"></script>
+            <script src="/frontend/js/shared/shared-sounds.js"></script>
             <script src="/frontend/js/shared/shared-alarms.js"></script>
             <script src="/frontend/js/shared/shared-habits.js"></script>
             <script src="/frontend/js/shared/shared.js"></script>
@@ -3007,6 +3021,7 @@
             <script src="/frontend/js/pages/shared-page.js"></script>
             <script src="/frontend/js/pages/shared-editor.js"></script>
             <script src="/frontend/js/pages/settings-email.js"></script>
+            <script src="/frontend/js/pages/settings-sounds.js"></script>
             <script src="/frontend/js/pages/settings-data.js"></script>
             <script src="/frontend/js/pages/settings-sharing.js"></script>
             <script src="/frontend/js/pages/settings-integrations.js"></script>
@@ -3158,5 +3173,42 @@
             })();
             </script>
             <script src="/pwa/pwa-register.js"></script>
-        </body>
+        
+    <!-- ── Templates: Sounds section (settings-sounds.js) ── -->
+    <template id="tmpl-sound-library-row">
+        <div class="cwoc-sound-lib-row">
+            <span class="cwoc-sound-lib-name"></span>
+            <span class="cwoc-sound-kind-badge"></span>
+            <span class="cwoc-sound-lib-size"></span>
+            <div class="cwoc-sound-lib-actions">
+                <button type="button" class="cwoc-sound-preview-btn" data-act="preview" title="Preview">▶</button>
+                <button type="button" class="standard-button cwoc-sound-lib-btn" data-act="rename" title="Rename">✏ Rename</button>
+                <button type="button" class="standard-button cwoc-sound-lib-btn" data-act="delete" title="Delete">🗑 Delete</button>
+            </div>
+        </div>
+    </template>
+    <template id="tmpl-sound-default-row">
+        <div class="cwoc-sound-default-row">
+            <label class="cwoc-sound-default-title"></label>
+            <div class="cwoc-sound-default-picker"></div>
+            <div class="cwoc-sound-default-control">
+                <label>Volume</label>
+                <input type="range" class="cwoc-sound-volume" min="0" max="100" step="5" value="100" aria-label="Volume" />
+                <span class="cwoc-sound-volume-value">100%</span>
+            </div>
+            <div class="cwoc-sound-default-control cwoc-sound-ramp-control">
+                <label>Ramp-up</label>
+                <select class="cwoc-sound-ramp" aria-label="Ramp-up">
+                    <option value="0">Off</option>
+                    <option value="5">5 s</option>
+                    <option value="10">10 s</option>
+                    <option value="30">30 s</option>
+                    <option value="60">1 min</option>
+                    <option value="120">2 min</option>
+                    <option value="300">5 min</option>
+                </select>
+            </div>
+        </div>
+    </template>
+</body>
     </html>

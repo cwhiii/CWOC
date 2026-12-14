@@ -3184,6 +3184,8 @@ class SettingsManager {
 
     // Load custom view filters
     _loadCustomViewFilters(this.settings);
+    // Sounds section (library list + default sound/volume/ramp)
+    if (typeof _loadSoundSettings === 'function') _loadSoundSettings(this.settings);
   }
 
   gatherSettings() {
@@ -3315,6 +3317,7 @@ class SettingsManager {
         return undefined;
       })(),
       smart_actions_config: (typeof _gatherBadgesConfig === 'function') ? _gatherBadgesConfig() : undefined,
+      sound_settings: (typeof _collectSoundSettings === 'function') ? _collectSoundSettings() : undefined,
     };
   }
 
@@ -3505,7 +3508,8 @@ document.addEventListener("DOMContentLoaded", () => {
         'clocks': 'general', 'visual-indicators': 'general', 'indicators': 'general',
         'timezone': 'general',
         'custom-filters': 'general', 'install-app': 'general', 'pwa': 'general',
-        'unit-system': 'general', 'units': 'general'
+        'unit-system': 'general', 'units': 'general',
+        'sounds': 'general', 'sound': 'general'
       };
       if (tabMap[hash]) {
         _switchSettingsTab(tabMap[hash]);
@@ -3534,6 +3538,8 @@ document.addEventListener("DOMContentLoaded", () => {
         'indicators': 'Visual Indicators',
         'clocks': '🕰️ Time Format',
         'timezone': '🌐 Timezone',
+        'sounds': '🔊 Sounds',
+        'sound': '🔊 Sounds',
         'custom-filters': 'Custom Filters & Sorting',
         'default-view': '🏠 Default View',
         'backup': 'Restic Backup',

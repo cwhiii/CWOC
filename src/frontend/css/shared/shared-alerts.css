@@ -1,0 +1,143 @@
+/* ══════════════════════════════════════════════════════════════════════════
+ * shared-alerts.css — styles for the alert UI that appears on EVERY page
+ * that loads shared-alarms.js / shared-sounds.js (dashboard, editor, and all
+ * secondary pages), so it doesn't depend on shared-editor.css or shared-page.css.
+ *   - Chit notification toast (_showGlobalToast in shared-alarms.js)
+ *   - Sound picker (cwocBuildSoundPicker / cwocBuildAlertSoundRow)
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Chit notification toast ── */
+.cwoc-notif-toast {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 99999;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4em;
+    min-width: 240px;
+    max-width: 320px;
+    padding: 0.75em 1em;
+    background: #fff5e6;
+    border: 2px solid #8b5a2b;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
+    font-family: Lora, Georgia, serif;
+    color: #1a1208;
+}
+.cwoc-notif-toast-title {
+    font-weight: bold;
+    font-size: 16px;
+}
+.cwoc-notif-toast-label {
+    font-size: 14px;
+}
+.cwoc-notif-toast-buttons {
+    display: flex;
+    gap: 0.5em;
+    margin-top: 0.2em;
+}
+.cwoc-notif-toast-btn {
+    min-height: 32px;
+    padding: 3px 8px;
+    font-family: inherit;
+    font-size: 14px;
+    color: #1a1208;
+    background: #fdf5e6;
+    border: 1px solid #8b5a2b;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.cwoc-notif-toast-btn:hover {
+    background: #f0e0c8;
+}
+.cwoc-notif-toast-open {
+    flex: 1;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: bold;
+}
+@media (max-width: 600px) {
+    .cwoc-notif-toast {
+        left: 12px;
+        right: 12px;
+        max-width: none;
+    }
+    .cwoc-notif-toast-btn {
+        min-height: 44px;
+    }
+    .cwoc-notif-toast-open {
+        max-width: none;
+    }
+}
+
+/* ── Sound picker (shared-sounds.js: cwocBuildSoundPicker / cwocBuildAlertSoundRow) ── */
+.cwoc-sound-picker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.cwoc-sound-select {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 36px;
+    padding: 4px 8px;
+    font-family: inherit;
+    font-size: 14px;
+    color: #1a1208;
+    background: #fff8f0;
+    border: 1px solid #a0522d;
+    border-radius: 4px;
+    box-sizing: border-box;
+}
+.cwoc-sound-preview-btn {
+    flex: 0 0 auto;
+    min-width: 40px;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 14px;
+    color: #fdf5e6;
+    background: #8b5a2b;
+    border: 1px solid #5a3f2a;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.cwoc-sound-preview-btn:hover {
+    background: #6b4e31;
+}
+.cwoc-alert-sound-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 100%;
+    margin-top: 0.25em;
+    font-size: 14px;
+}
+.cwoc-alert-sound-label {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-weight: bold;
+    color: #1a1208;
+}
+.cwoc-alert-sound-dimmed {
+    opacity: 0.75;
+}
+.cwoc-hidden-file-input {
+    display: none;
+}
+@media (max-width: 600px) {
+    .cwoc-sound-select,
+    .cwoc-sound-preview-btn {
+        min-height: 44px;
+    }
+    .cwoc-alert-sound-row {
+        flex-wrap: wrap;
+    }
+    .cwoc-alert-sound-row .cwoc-sound-picker {
+        flex: 1 1 100%;
+    }
+}

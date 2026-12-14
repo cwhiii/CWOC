@@ -31,7 +31,11 @@ data class EmailAccountConfig(
     val imapSecurity: String = "SSL/TLS",
     val smtpHost: String = "",
     val smtpPort: String = "587",
-    val smtpSecurity: String = "STARTTLS"
+    val smtpSecurity: String = "STARTTLS",
+    /** Sound library id for this inbox's new-mail sound; "" = the email default. */
+    val sound: String = "",
+    /** The account object as stored; unedited fields (id, ...) are kept from it on save. */
+    val raw: String = ""
 )
 
 /**
@@ -632,7 +636,9 @@ class EmailSettingsViewModel @Inject constructor(
                         imapSecurity = obj.optString("imap_security", "SSL/TLS"),
                         smtpHost = obj.optString("smtp_host", ""),
                         smtpPort = obj.optString("smtp_port", "587"),
-                        smtpSecurity = obj.optString("smtp_security", "STARTTLS")
+                        smtpSecurity = obj.optString("smtp_security", "STARTTLS"),
+                        sound = obj.optString("sound", ""),
+                        raw = obj.toString()
                     )
                 }
             } catch (e: Exception) {
@@ -646,7 +652,13 @@ class EmailSettingsViewModel @Inject constructor(
         fun serializeAccountsJson(accounts: List<EmailAccountConfig>): String {
             val array = org.json.JSONArray()
             accounts.forEach { account ->
-                val obj = org.json.JSONObject().apply {
+                val base = try {
+                    if (account.raw.isNotBlank()) org.json.JSONObject(account.raw) else org.json.JSONObject()
+                } catch (e: Exception) {
+                    android.util.Log.e("CWOC_EMAIL_SETTINGS", "Bad stored account JSON, rebuilding it: ${e.message}", e)
+                    org.json.JSONObject()
+                }
+                val obj = base.apply {
                     put("nickname", account.nickname)
                     put("email", account.email)
                     put("display_name", account.displayName)
@@ -658,6 +670,7 @@ class EmailSettingsViewModel @Inject constructor(
                     put("smtp_host", account.smtpHost)
                     put("smtp_port", account.smtpPort)
                     put("smtp_security", account.smtpSecurity)
+                    if (account.sound.isBlank()) remove("sound") else put("sound", account.sound)
                 }
                 array.put(obj)
             }

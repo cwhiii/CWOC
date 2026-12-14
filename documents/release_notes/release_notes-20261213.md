@@ -1,4 +1,12 @@
 # Release Notes — 2026-12-13
+- Added a sound library usable everywhere sounds play (custom uploads, phone ringtones, per-alert and per-inbox sounds, volume and ramp-up) on web and the Android app
+- The Android app now rings independent alarms, and alarm dismiss/snooze is kept in step across every tab and device
+- Removed the duplicated web alarm systems — one shared alarm system on every page
+- Server startup migrations now run once (migration ledger), and sync pulls are paged to stop the server running out of memory
+## cwoc_server-20261213_2252
+Added a sound library usable anywhere CWOC plays a sound. Upload your own sounds in Settings → Sounds or from any sound picker, set default sounds, volume, and alarm/timer ramp-up for alarms, timers, reminders, and email, and choose a sound for each alarm, timer, notification, and inbox. Web reminders now chime, new mail plays each inbox's sound, and a built-in "Chime" sound was added.
+## cwoc_app-20261213_2252
+The app now uses the sound library. It plays your chosen sound for alarms, timers, reminders, and new mail, with volume and ramp-up, from sounds downloaded to the phone so alarms ring offline. Looping sounds stop on dismiss, snooze, swipe, tap, or a dismissal elsewhere. You can add phone ringtones to the library and pick sounds in Settings, the editor, the alarm and timer cards, quick alerts, and each email account. It also fixes alerts created in the app's editor, which were saved in a format the scheduler and web couldn't read.
 ## cwoc_app-20261213_2149
 Added `[ROTATE]` diagnostics to the client log (activity recreation, saved-state size, active NavHost, route changes, landing-view and navigate_to decisions) to trace why rotating still returns to the default view.
 ## cwoc_server-20261213_2137

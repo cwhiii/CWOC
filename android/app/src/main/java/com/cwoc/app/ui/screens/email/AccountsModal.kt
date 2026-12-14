@@ -590,7 +590,7 @@ private fun AccountEditView(
         // ─── Action Buttons ─────────────────────────────────────────────────
         Button(
             onClick = {
-                val config = EmailAccountConfig(
+                val config = initialAccount.copy(
                     nickname = nickname.trim(),
                     email = email.trim(),
                     displayName = displayName.trim(),
@@ -601,7 +601,8 @@ private fun AccountEditView(
                     imapSecurity = imapSecurity,
                     smtpHost = smtpHost.trim(),
                     smtpPort = smtpPort.trim(),
-                    smtpSecurity = smtpSecurity
+                    smtpSecurity = smtpSecurity,
+                    sound = sound
                 )
                 onSave(config)
             },

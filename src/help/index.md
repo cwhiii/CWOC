@@ -37,6 +37,7 @@ Welcome to the C.W.'s Omni Chits documentation. Use the index below to navigate 
 - [Weather](/frontend/html/weather.html) — Forecasts, weather page, auto-updates
 - [Saved Locations](/frontend/html/help.html#saved-locations) — Location management for weather and editor
 - [Visual Indicators](/frontend/html/help.html#visual-indicators) — Icon visibility settings
+- [Sounds](/frontend/html/help.html#sounds) — Sound library, default sounds, volume, ramp-up, per-alert and per-inbox sounds, phone ringtones
 - [Custom Objects](/frontend/html/custom-objects-editor.html) — Trackable data entities and health metrics
 - [Calculator](/frontend/html/help.html#calculator) — Floating arithmetic calculator
 - [Settings](/frontend/html/settings.html) — All settings groups and options

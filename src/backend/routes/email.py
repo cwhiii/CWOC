@@ -1744,6 +1744,7 @@ def _do_email_sync(user_id: str):
         shared_max_pull = int(accounts[0].get("max_pull", 50) or 50)
 
         total_new = 0
+        new_by_account = {}  # account id → new message count (per-inbox email sounds)
         total_deleted = 0
         accounts_synced = 0
         sync_errors = []
@@ -1868,6 +1869,8 @@ def _do_email_sync(user_id: str):
                 from src.backend.db import chit_cache
                 chit_cache.invalidate(user_id)
                 total_new += new_count
+                if new_count:
+                    new_by_account[account_id] = new_by_account.get(account_id, 0) + new_count
                 nickname = account.get("nickname", account_email)
                 sync_details.append({
                     "account": nickname,
@@ -2137,7 +2140,9 @@ def _do_email_sync(user_id: str):
                 from src.backend.routes.health import _sync_hub, _sync_messages, _sync_max_messages, _sync_event_loop
                 import src.backend.routes.health as health_module
 
-                payload = {"type": "chits_changed", "entity": "chit", "source": "email_sync"}
+                # new_by_account lets web and the app play each inbox's own email sound
+                payload = {"type": "chits_changed", "entity": "chit", "source": "email_sync",
+                           "new_count": total_new, "new_by_account": new_by_account}
                 msg = {"id": health_module._sync_next_id, "data": payload, "ts": _time.time()}
                 health_module._sync_next_id += 1
                 _sync_messages.append(msg)

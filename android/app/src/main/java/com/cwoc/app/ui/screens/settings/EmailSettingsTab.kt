@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.Switch
 import com.cwoc.app.ui.components.MarkdownRenderer
+import com.cwoc.app.ui.components.SoundPicker
+import com.cwoc.app.sound.SoundCategory
 import com.cwoc.app.ui.components.CwocSectionHeading
 import com.cwoc.app.ui.screens.settings.components.CollapsibleSection
 import com.cwoc.app.ui.screens.settings.components.SignatureEditorModal
@@ -433,6 +435,10 @@ private fun EmailAccountCard(
                     Text("SMTP: ${account.smtpHost}:${account.smtpPort}", style = MaterialTheme.typography.bodySmall)
                     Text("Username: ${account.username}", style = MaterialTheme.typography.bodySmall)
                     Text("Password: ${"•".repeat(8)}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "New mail sound: ${if (account.sound.isBlank()) "Default" else "Custom"}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
@@ -504,6 +510,13 @@ private fun EmailAccountEditDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     colors = CwocInputDefaults.outlinedColors())
 
+                // ─── New mail sound (sound library, category "email") ───────────
+                SoundPicker(
+                    category = SoundCategory.EMAIL,
+                    soundId = sound,
+                    onSoundChange = { sound = it ?: "" },
+                    label = "New mail sound"
+                )
                 // ─── Test Connection Button ─────────────────────────────────────
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -568,7 +581,13 @@ private fun EmailAccountEditDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    onConfirm(EmailAccount(nickname, email, imapHost, imapPort, smtpHost, smtpPort, username, password))
+                    onConfirm(
+                        account.copy(
+                            nickname = nickname, email = email, imapHost = imapHost, imapPort = imapPort,
+                            smtpHost = smtpHost, smtpPort = smtpPort, username = username, password = password,
+                            sound = sound
+                        )
+                    )
                 },
                 enabled = email.isNotBlank() && imapHost.isNotBlank() && smtpHost.isNotBlank()
             ) { Text("Save") }
@@ -904,7 +923,15 @@ private data class EmailAccount(
     val smtpHost: String = "",
     val smtpPort: String = "587",
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    /** Sound library id for this inbox's new-mail sound; "" = the email default. */
+    val sound: String = "",
+    /**
+     * The account object as it came from the server. Fields this screen doesn't edit
+     * (id, display_name, security settings, ...) are kept from it when saving, so editing
+     * an account never drops them. The `id` matters: the server keys new-mail sounds by it.
+     */
+    val raw: String = ""
 )
 
 // ============================================================
@@ -924,10 +951,13 @@ private fun parseEmailAccountsJson(json: String): List<EmailAccount> {
                 smtpHost = obj.optString("smtp_host", ""),
                 smtpPort = obj.optString("smtp_port", "587"),
                 username = obj.optString("username", ""),
-                password = obj.optString("password", "")
+                password = obj.optString("password", ""),
+                sound = obj.optString("sound", ""),
+                raw = obj.toString()
             )
         }
     } catch (e: Exception) {
+        android.util.Log.e("CWOC_EMAIL_SETTINGS", "Could not parse email_accounts JSON: ${e.message}", e)
         emptyList()
     }
 }
@@ -935,7 +965,13 @@ private fun parseEmailAccountsJson(json: String): List<EmailAccount> {
 private fun serializeEmailAccountsJson(accounts: List<EmailAccount>): String {
     val array = JSONArray()
     accounts.forEach { account ->
-        val obj = JSONObject()
+        // Start from the original object so unedited fields (id, display_name, ...) survive
+        val obj = try {
+            if (account.raw.isNotBlank()) JSONObject(account.raw) else JSONObject()
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_EMAIL_SETTINGS", "Bad stored account JSON, rebuilding it: ${e.message}", e)
+            JSONObject()
+        }
         obj.put("nickname", account.nickname)
         obj.put("email", account.email)
         obj.put("imap_host", account.imapHost)
@@ -944,6 +980,7 @@ private fun serializeEmailAccountsJson(accounts: List<EmailAccount>): String {
         obj.put("smtp_port", account.smtpPort)
         obj.put("username", account.username)
         obj.put("password", account.password)
+        if (account.sound.isBlank()) obj.remove("sound") else obj.put("sound", account.sound)
         array.put(obj)
     }
     return array.toString()

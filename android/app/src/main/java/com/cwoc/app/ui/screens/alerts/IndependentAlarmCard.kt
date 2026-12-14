@@ -36,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cwoc.app.data.local.entity.StandaloneAlertEntity
+import com.cwoc.app.sound.SoundCategory
+import com.cwoc.app.ui.components.SoundPicker
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
@@ -130,7 +132,7 @@ fun IndependentAlarmCard(
                         .getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
                     listOf(today)
                 } else days
-                saveAlarm(viewModel, alert.id, nameText, newTime, updatedDays, enabled)
+                saveAlarm(viewModel, alert.id, nameText, newTime, updatedDays, enabled, effectiveData)
             },
             hour,
             minute,
@@ -186,7 +188,7 @@ fun IndependentAlarmCard(
                         .onFocusChanged { focusState ->
                             if (hadFocus && !focusState.isFocused && nameText != (alert.name ?: "")) {
                                 // Save on focus loss
-                                saveAlarm(viewModel, alert.id, nameText, time, days, enabled)
+                                saveAlarm(viewModel, alert.id, nameText, time, days, enabled, effectiveData)
                             }
                             hadFocus = focusState.isFocused
                         },
@@ -211,7 +213,7 @@ fun IndependentAlarmCard(
                         .background(
                             if (enabled) EnabledGreen.copy(alpha = 0.15f) else DisabledGray.copy(alpha = 0.15f)
                         )
-                        .clickable { saveAlarm(viewModel, alert.id, nameText, time, days, !enabled) }
+                        .clickable { saveAlarm(viewModel, alert.id, nameText, time, days, !enabled, effectiveData) }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
 
@@ -244,7 +246,7 @@ fun IndependentAlarmCard(
                             .border(1.dp, if (isSelected) ParchmentBrown else DisabledGray, CircleShape)
                             .clickable {
                                 val updatedDays = if (isSelected) days - day else days + day
-                                saveAlarm(viewModel, alert.id, nameText, time, updatedDays, enabled)
+                                saveAlarm(viewModel, alert.id, nameText, time, updatedDays, enabled, effectiveData)
                             }
                     ) {
                         Text(
@@ -256,6 +258,17 @@ fun IndependentAlarmCard(
                     }
                 }
             }
+            // ─── Row 3: sound (sound library, category "alarm") ────────────
+            SoundPicker(
+                category = SoundCategory.ALARM,
+                soundId = effectiveData["sound"] as? String,
+                onSoundChange = { newSound ->
+                    val withSound = LinkedHashMap<String, Any?>(effectiveData)
+                    if (newSound.isNullOrBlank()) withSound.remove("sound") else withSound["sound"] = newSound
+                    saveAlarm(viewModel, alert.id, nameText, time, days, enabled, withSound)
+                },
+                label = "Sound"
+            )
         }
     }
 }
@@ -295,14 +308,16 @@ private fun saveAlarm(
     name: String,
     time: String,
     days: List<String>,
-    enabled: Boolean
+    enabled: Boolean,
+    base: Map<String, Any?> = emptyMap()
 ) {
-    val body = mapOf<String, Any?>(
-        "_type" to "alarm",
-        "name" to name,
-        "time" to time,
-        "days" to days,
-        "enabled" to enabled
-    )
+    // The server replaces the whole record, so start from the current fields (sound,
+    // recurrence, ...) and overwrite the ones this card edits
+    val body = LinkedHashMap<String, Any?>(base)
+    body["_type"] = "alarm"
+    body["name"] = name
+    body["time"] = time
+    body["days"] = days
+    body["enabled"] = enabled
     viewModel.updateStandaloneAlert(alertId, body)
 }

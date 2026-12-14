@@ -344,6 +344,144 @@ class NotificationSchedulerImpl @Inject constructor(
     }
 
     /**
+     * When a notification alert fires (epoch millis), or null if it isn't a timed
+     * notification, the chit is complete (only_if_undone), or there's no target date.
+     * One implementation for both the full-entity and projection paths, mirroring
+     * the web's cwocNotificationFireTime (shared-alarms.js):
+     *   - timed units: minutes / hours / days / weeks ("weather" is checked on the
+     *     server; "on_desktop" means "fire when a desktop page opens" — not on the phone)
+     *   - atTarget = exactly at the target; otherwise Before/After by value × unit
+     *   - targetType start / end / due / point; when missing: due (if only due),
+     *     else start, else due, else point in time
+     *   - old Quick Reminder alerts ({time, no value/unit}) read as "At point in time"
+     *     (the server also rewrites stored ones)
+     */
+    private fun notificationFireMillis(
+        alertMap: Map<String, Any>,
+        status: String?,
+        start: String?,
+        end: String?,
+        due: String?,
+        point: String?,
+        zoneId: ZoneId,
+        chitId: String,
+        habit: Boolean = false,
+        habitGoal: Int? = null,
+        habitSuccess: Int? = null,
+        recurrenceRule: String? = null
+    ): Long? {
+        val rawUnit = alertMap["unit"] as? String
+        val rawValue = alertMap["value"]
+        val legacyReminder = rawUnit.isNullOrBlank() &&
+            (rawValue == null || (rawValue is String && rawValue.isBlank())) &&
+            !(alertMap["time"] as? String).isNullOrBlank()
+        val unit = if (legacyReminder) "minutes" else rawUnit ?: return null
+        val unitSeconds = when (unit) {
+            "minutes" -> 60L
+            "hours" -> 3600L
+            "days" -> 86400L
+            "weeks" -> 604800L
+            else -> return null // weather, on_desktop, or malformed
+        }
+        // "only_if_undone" (default true) — skip if the chit is already complete
+        val checkUndone = when (val onlyIfUndone = alertMap["only_if_undone"]) {
+            is Boolean -> onlyIfUndone
+            is String -> onlyIfUndone.equals("true", ignoreCase = true)
+            else -> true
+        }
+        if (checkUndone) {
+            // Habits: skip once this cycle's goal is met (like web); others: skip when complete
+            if (habit) {
+                if ((habitSuccess ?: 0) >= (habitGoal ?: 1)) return null
+            } else if (status == "Complete") {
+                return null
+            }
+        }
+        fun flag(key: String): Boolean = when (val v = alertMap[key]) {
+            is Boolean -> v
+            is String -> v.equals("true", ignoreCase = true)
+            else -> false
+        }
+        val atTarget = legacyReminder || flag("atTarget")
+        val afterTarget = !legacyReminder && flag("afterTarget")
+        val offsetSeconds = if (atTarget) 0L else {
+            val amount = when (rawValue) {
+                is Number -> rawValue.toLong()
+                is String -> rawValue.toLongOrNull() ?: return null
+                else -> return null
+            }
+            if (amount < 0) return null
+            amount * unitSeconds
+        }
+        // Habit "will be missed within": count back from the end of the current
+        // habit cycle (or the next cycle once this one's reminder time has passed)
+        if (!legacyReminder && alertMap["targetType"] == "cycle" && habit) {
+            val freq = habitCycleFreq(recurrenceRule)
+            val now = java.time.ZonedDateTime.now(ZoneId.systemDefault())
+            var cycleEnd = habitCycleEnd(freq, now)
+            var fire = cycleEnd.toInstant().toEpochMilli() - offsetSeconds * 1000
+            if (fire <= System.currentTimeMillis()) {
+                cycleEnd = habitCycleEnd(freq, cycleEnd)
+                fire = cycleEnd.toInstant().toEpochMilli() - offsetSeconds * 1000
+            }
+            Log.d(TAG, "Notification alert (habit cycle): chit=$chitId, freq=$freq, cycleEnd=$cycleEnd, " +
+                "offsetSeconds=$offsetSeconds, fireMillis=$fire (${java.time.Instant.ofEpochMilli(fire)})")
+            return fire
+        }
+        val targetType = (if (legacyReminder) "point" else alertMap["targetType"] as? String)
+            ?: when {
+                due != null && start == null -> "due"
+                start != null -> "start"
+                due != null -> "due"
+                else -> "point"
+            }
+        val targetStr = when (targetType) {
+            "due" -> due ?: start
+            "end" -> end ?: start
+            "point" -> point
+            else -> start ?: due // "start" (and "cycle" on a non-habit chit) count from start
+        } ?: return null
+        val targetMillis = parseDatetimeToMillis(targetStr, zoneId) ?: return null
+        val fireMillis = when {
+            atTarget -> targetMillis
+            afterTarget -> targetMillis + offsetSeconds * 1000
+            else -> targetMillis - offsetSeconds * 1000
+        }
+        Log.d(TAG, "Notification alert: chit=$chitId, targetType=$targetType, unit=$unit, " +
+            "atTarget=$atTarget, afterTarget=$afterTarget, legacy=$legacyReminder, offsetSeconds=$offsetSeconds, " +
+            "targetStr=$targetStr, fireMillis=$fireMillis (${java.time.Instant.ofEpochMilli(fireMillis)})")
+        return fireMillis
+    }
+
+    /** Habit cycle frequency from the chit's recurrence rule JSON (default DAILY). */
+    private fun habitCycleFreq(recurrenceRule: String?): String {
+        if (recurrenceRule.isNullOrBlank()) return "DAILY"
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<Map<String, Any?>>() {}.type
+            val rule: Map<String, Any?> = com.google.gson.Gson().fromJson(recurrenceRule, type) ?: emptyMap()
+            (rule["freq"] as? String)?.uppercase()?.takeIf { it.isNotBlank() } ?: "DAILY"
+        } catch (e: Exception) {
+            Log.e(TAG, "Bad recurrence rule for habit cycle: ${e.message} rule=${recurrenceRule.take(200)}")
+            "DAILY"
+        }
+    }
+
+    /**
+     * End of the habit cycle containing [from] — the same boundaries as the web's
+     * _cwocGetHabitCycleEnd (shared-utils.js): next midnight (DAILY), the coming
+     * Sunday 00:00 (WEEKLY), the 1st of next month (MONTHLY), Jan 1 (YEARLY).
+     */
+    private fun habitCycleEnd(freq: String, from: java.time.ZonedDateTime): java.time.ZonedDateTime {
+        val midnight = from.toLocalDate().atStartOfDay(from.zone)
+        return when (freq) {
+            "WEEKLY" -> midnight.plusDays((7 - (from.dayOfWeek.value % 7)).toLong())
+            "MONTHLY" -> midnight.withDayOfMonth(1).plusMonths(1)
+            "YEARLY" -> midnight.withDayOfYear(1).plusYears(1)
+            else -> midnight.plusDays(1)
+        }
+    }
+
+    /**
      * Parses a notification/reminder-type alert and computes the absolute trigger time.
      * Notifications use an offset (value + unit) relative to a target datetime on the chit.
      *
@@ -352,81 +490,13 @@ class NotificationSchedulerImpl @Inject constructor(
      * atTarget: true = fire exactly AT target (offset = 0)
      */
     private fun parseNotificationAlert(chit: ChitEntity, alertMap: Map<String, Any>, index: Int): ChitAlert? {
-        val unit = alertMap["unit"] as? String ?: return null
-
-        // Skip weather notifications — those are server-side only
-        if (unit == "weather") return null
-
-        // "only_if_undone" check — skip if chit is already complete
-        val onlyIfUndone = alertMap["only_if_undone"]
-        val checkUndone = when (onlyIfUndone) {
-            is Boolean -> onlyIfUndone
-            is String -> onlyIfUndone.equals("true", ignoreCase = true)
-            else -> true // default to true
-        }
-        if (checkUndone && chit.status == "Complete") return null
-
-        // Parse atTarget flag
-        val atTarget = when (val at = alertMap["atTarget"]) {
-            is Boolean -> at
-            is String -> at.equals("true", ignoreCase = true)
-            else -> false
-        }
-
-        // Parse value (offset amount) — not needed if atTarget
-        val value: Long = if (atTarget) {
-            0L
-        } else {
-            val rawValue = alertMap["value"]
-            when (rawValue) {
-                is Number -> rawValue.toLong()
-                is String -> rawValue.toLongOrNull() ?: return null
-                else -> return null
-            }
-        }
-
-        // Compute offset in seconds
-        val offsetSeconds = if (atTarget) {
-            0L
-        } else {
-            when (unit) {
-                "minutes" -> value * 60
-                "hours" -> value * 3600
-                "days" -> value * 86400
-                "weeks" -> value * 604800
-                else -> value * 60 // default to minutes
-            }
-        }
-
-        // Determine target datetime based on targetType
-        val targetType = alertMap["targetType"] as? String ?: "start"
-        val targetStr = when (targetType) {
-            "due" -> chit.dueDatetime ?: chit.startDatetime
-            "end" -> chit.endDatetime ?: chit.startDatetime
-            "point" -> chit.pointInTime
-            else -> chit.startDatetime ?: chit.dueDatetime // "start" is default
-        } ?: return null
-
-        // Parse the target datetime
-        val targetMillis = parseDatetimeToMillis(targetStr, getChitZoneId(chit)) ?: return null
-
-        // Compute fire time: at = exactly at target, before = target - offset, after = target + offset
-        val afterTarget = when (val after = alertMap["afterTarget"]) {
-            is Boolean -> after
-            is String -> after.equals("true", ignoreCase = true)
-            else -> false
-        }
-
-        val fireMillis = when {
-            atTarget -> targetMillis
-            afterTarget -> targetMillis + (offsetSeconds * 1000)
-            else -> targetMillis - (offsetSeconds * 1000)
-        }
-
-        Log.d(TAG, "Notification alert: chit=${chit.id}, targetType=$targetType, " +
-            "value=$value, unit=$unit, atTarget=$atTarget, afterTarget=$afterTarget, " +
-            "targetStr=$targetStr, fireMillis=$fireMillis (${java.time.Instant.ofEpochMilli(fireMillis)})")
-
+        val fireMillis = notificationFireMillis(
+            alertMap, chit.status,
+            start = chit.startDatetime, end = chit.endDatetime, due = chit.dueDatetime, point = chit.pointInTime,
+            zoneId = getChitZoneId(chit), chitId = chit.id,
+            habit = chit.habit, habitGoal = chit.habitGoal, habitSuccess = chit.habitSuccess,
+            recurrenceRule = chit.recurrenceRule
+        ) ?: return null
         return ChitAlert(
             chitId = chit.id,
             chitTitle = chit.title ?: "CWOC Reminder",
@@ -596,63 +666,13 @@ class NotificationSchedulerImpl @Inject constructor(
     }
 
     private fun parseNotificationAlertProj(proj: com.cwoc.app.data.local.entity.ChitAlertProjection, alertMap: Map<String, Any>, index: Int): ChitAlert? {
-        val unit = alertMap["unit"] as? String ?: return null
-        if (unit == "weather") return null
-
-        val onlyIfUndone = alertMap["only_if_undone"]
-        val checkUndone = when (onlyIfUndone) {
-            is Boolean -> onlyIfUndone
-            is String -> onlyIfUndone.equals("true", ignoreCase = true)
-            else -> true
-        }
-        if (checkUndone && proj.status == "Complete") return null
-
-        val atTarget = when (val at = alertMap["atTarget"]) {
-            is Boolean -> at
-            is String -> at.equals("true", ignoreCase = true)
-            else -> false
-        }
-
-        val value: Long = if (atTarget) 0L else {
-            val rawValue = alertMap["value"]
-            when (rawValue) {
-                is Number -> rawValue.toLong()
-                is String -> rawValue.toLongOrNull() ?: return null
-                else -> return null
-            }
-        }
-
-        val offsetSeconds = if (atTarget) 0L else when (unit) {
-            "minutes" -> value * 60
-            "hours" -> value * 3600
-            "days" -> value * 86400
-            "weeks" -> value * 604800
-            else -> value * 60
-        }
-
-        val targetType = alertMap["targetType"] as? String ?: "start"
-        val targetStr = when (targetType) {
-            "due" -> proj.dueDatetime ?: proj.startDatetime
-            "end" -> proj.endDatetime ?: proj.startDatetime
-            "point" -> proj.pointInTime
-            else -> proj.startDatetime ?: proj.dueDatetime
-        } ?: return null
-
-        val zoneId = getZoneId(proj.timezone)
-        val targetMillis = parseDatetimeToMillis(targetStr, zoneId) ?: return null
-
-        val afterTarget = when (val after = alertMap["afterTarget"]) {
-            is Boolean -> after
-            is String -> after.equals("true", ignoreCase = true)
-            else -> false
-        }
-
-        val fireMillis = when {
-            atTarget -> targetMillis
-            afterTarget -> targetMillis + (offsetSeconds * 1000)
-            else -> targetMillis - (offsetSeconds * 1000)
-        }
-
+        val fireMillis = notificationFireMillis(
+            alertMap, proj.status,
+            start = proj.startDatetime, end = proj.endDatetime, due = proj.dueDatetime, point = proj.pointInTime,
+            zoneId = getZoneId(proj.timezone), chitId = proj.id,
+            habit = proj.habit, habitGoal = proj.habitGoal, habitSuccess = proj.habitSuccess,
+            recurrenceRule = proj.recurrenceRule
+        ) ?: return null
         return ChitAlert(
             chitId = proj.id,
             chitTitle = proj.title ?: "CWOC Reminder",

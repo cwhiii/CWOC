@@ -712,7 +712,7 @@ class AlertsViewModel @Inject constructor(
                         timerNotificationFired.add(alertId)
                         // Look up the timer name from standalone alerts
                         val timerName = getTimerName(alertId)
-                        timerNotificationHelper.fireTimerCompleteNotification(alertId, timerName)
+                        timerNotificationHelper.fireTimerCompleteNotification(alertId, timerName, getTimerSound(alertId))
                     } else if (!isDone) {
                         // Timer reset or restarted — allow notification to fire again next time
                         timerNotificationFired.remove(alertId)
@@ -728,6 +728,24 @@ class AlertsViewModel @Inject constructor(
         return _standaloneAlerts.value
             .firstOrNull { it.id == alertId }
             ?.name
+    }
+    /**
+     * The timer's own sound id (data.sound) from the standalone alert, or null for the
+     * timer default. Looked up at completion time so edits apply.
+     */
+    private fun getTimerSound(alertId: String): String? {
+        val alert = _standaloneAlerts.value.firstOrNull { it.id == alertId } ?: return null
+        return try {
+            val type = object : com.google.gson.reflect.TypeToken<Map<String, Any?>>() {}.type
+            val parsed: Map<String, Any?> = com.google.gson.Gson().fromJson(alert.data, type) ?: return null
+            @Suppress("UNCHECKED_CAST")
+            val nested = parsed["data"] as? Map<String, Any?>
+            val fields = if (nested != null && parsed["totalSeconds"] == null) nested else parsed
+            (fields["sound"] as? String)?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_ALERTS", "getTimerSound($alertId) failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            null
+        }
     }
 
     // --- Settings accessors ---

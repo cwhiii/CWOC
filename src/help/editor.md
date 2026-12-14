@@ -69,9 +69,15 @@ Dismissing or snoozing an alarm anywhere stops it everywhere: every open browser
 
 The Android app rings both chit alarms and independent alarms (the Alarms column of the independent alerts board). Independent alarms you create, edit, or delete on web reach the phone right away while it is connected, and the phone reschedules them after a reboot. Tapping an independent alarm's notification opens the Alarms tab.
 
+**Notification timing** is the same on the dashboard, in the editor, and on the [Android app](/frontend/html/help.html#install-app): **At** fires exactly at the target; **Before**/**After** add the offset; the target can be start, end, due, or point in time (if no target is chosen: due when only a due date is set, otherwise start, then due, then point in time). **Desktop** notifications fire when a desktop page opens and never on the phone; weather notifications follow the forecast. Habit **Will Be Missed Within** notifications count back from the end of the habit's current cycle (day, week, month, or year) and repeat every cycle until the goal is met — on web and on the app. On web, notifications are checked on every page (dashboard, editor, settings, people, and so on), not just the dashboard; a chit open in the editor is checked with its unsaved changes.
+
+**Quick Alerts** — press `!` on any page (or long-press the + button in the Android app) and pick **R** Reminder, **A** Alarm, **T** Timer, or **S** Stopwatch. A Quick Reminder creates a normal chit with a point in time and one standard notification set to **At point in time** — exactly what you'd get by adding that notification in the editor, so it fires everywhere and can be edited like any other.
+
+Every alarm, timer, and notification has a 🔊 **Sound** picker: "Default (…)" follows [Settings → Sounds](/frontend/html/settings.html#sounds), or pick any sound from your library, or **Upload new…**. See [Sounds](/frontend/html/help.html#sounds) for volume, ramp-up, and phone ringtones.
+
 ## Independent Alerts Board
 
-Switch to the **Independent** view mode in the Alarms tab sidebar to access a 3-column board for quick alarms, timers, and stopwatches that aren't connected to any chit. Click the **+** button in each column header to add a new item. Edit names, times, and durations inline — changes save automatically on blur. Delete items with the ❌ button. Timers and stopwatches have Start/Pause, Reset, and Lap controls just like in the chit editor. Timers and stopwatches start immediately when created — no save step needed.
+Switch to the **Independent** view mode in the Alarms tab sidebar to access a 3-column board for quick alarms, timers, and stopwatches that aren't connected to any chit. Click the **+** button in each column header to add a new item. Edit names, times, and durations inline — changes save automatically on blur. Delete items with the ❌ button. Alarm and timer cards each have a 🔊 Sound picker (see [Sounds](/frontend/html/help.html#sounds)). Timers and stopwatches have Start/Pause, Reset, and Lap controls just like in the chit editor. Timers and stopwatches start immediately when created — no save step needed.
 
 ## Task Zone
 
