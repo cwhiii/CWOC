@@ -8,6 +8,13 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,6 +66,7 @@ private const val RINGTONE_OPTION = "__ringtone__"
  * @param showDefaultOption false for the category defaults themselves (they must be a concrete sound)
  * @param previewVolume volume (0–100) for the preview; null = the category's saved volume
  * @param previewRampSeconds ramp-up for the preview; null = the category's saved ramp
+ * @param label field label; null for none (per-alert pickers opened from [SoundToggleButton])
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,7 +75,7 @@ fun SoundPicker(
     soundId: String?,
     onSoundChange: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Sound",
+    label: String? = "Sound",
     showDefaultOption: Boolean = true,
     previewVolume: Int? = null,
     previewRampSeconds: Int? = null,
@@ -136,7 +144,7 @@ fun SoundPicker(
                 value = displayText,
                 onValueChange = {},
                 readOnly = true,
-                label = { Text(label) },
+                label = label?.let { text -> { Text(text) } },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium,
@@ -247,6 +255,59 @@ fun SoundPicker(
         )
     }
 }
+
+/**
+ * The per-alert 🔊 button (alarm, timer, and notification alerts; chit and independent).
+ * Greyed out while the alert uses its default sound, colored once it has its own;
+ * the caller shows its [SoundPicker] (label = null) only while [open] is true.
+ * A sound id that's no longer in the library counts as the default.
+ */
+@Composable
+fun SoundToggleButton(
+    soundId: String?,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: SoundLibraryViewModel = hiltViewModel()
+) {
+    val sounds by viewModel.sounds.collectAsState()
+    val custom = soundId?.takeIf { it.isNotBlank() && it != "default" }
+        ?.let { id -> sounds.any { it.id == id } } == true
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+    androidx.compose.foundation.layout.Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 40.dp, height = AlertCardControls.ControlHeight)
+            .clip(shape)
+            .background(if (custom) SoundCustomColor else SoundDefaultColor)
+            .border(if (open) 2.dp else 1.dp, if (custom || open) SoundBorderColor else SoundDefaultBorder, shape)
+            .clickable(onClick = onToggle)
+            .semantics { contentDescription = if (custom) "Sound: custom (tap to change)" else "Sound: default (tap to change)" }
+    ) {
+        Text(
+            text = "🔊",
+            fontSize = 17.sp,
+            // Emoji are colored glyphs; a saturation-0 color filter greys it out
+            modifier = if (custom) Modifier else Modifier
+                .graphicsLayer {
+                    alpha = 0.75f
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        color = androidx.compose.ui.graphics.Color.Gray,
+                        blendMode = androidx.compose.ui.graphics.BlendMode.Saturation
+                    )
+                }
+        )
+    }
+}
+
+private val SoundCustomColor = androidx.compose.ui.graphics.Color(0xFFF3C66B)
+private val SoundDefaultColor = androidx.compose.ui.graphics.Color(0xFFE4E1DC)
+private val SoundBorderColor = androidx.compose.ui.graphics.Color(0xFF8B5A2B)
+private val SoundDefaultBorder = androidx.compose.ui.graphics.Color(0xFFB8B2A8)
 
 /** Dropdown/list label for a library sound; phone ringtones are marked 📱. */
 fun soundLabel(sound: SoundDto): String =

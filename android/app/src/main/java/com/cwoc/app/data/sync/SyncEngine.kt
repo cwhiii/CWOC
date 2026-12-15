@@ -159,6 +159,11 @@ class SyncEngine @Inject constructor(
                         }
                     }
 
+                    // Diagnostic: which chits this page delivered, with their versions and attachment payloads
+                    reportLog("[SYNC] pull page $page (since=$since): ${chits.size} chit(s): " +
+                        chits.take(20).joinToString("; ") { c ->
+                            "${c.id} v=${c.sync_version} deleted=${c.deleted} attachments=${c.attachments?.toString()?.take(200)}"
+                        })
                     // Upsert non-deleted chits
                     if (activeChits.isNotEmpty()) {
                         Log.d(TAG, "Upserting ${activeChits.size} active chits")

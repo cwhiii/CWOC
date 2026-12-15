@@ -59,6 +59,7 @@ function _applyViewOrder(viewOrder) {
     try { order = JSON.parse(order); } catch (e) { return; }
   }
   if (!Array.isArray(order)) return;
+  window._cwocViewOrder = order; // used by the mobile Views panel (shared.js)
 
   var tabsContainer = document.getElementById('cwoc-tabs');
   if (!tabsContainer) return;

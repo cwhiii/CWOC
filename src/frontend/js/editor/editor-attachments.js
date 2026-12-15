@@ -462,8 +462,7 @@ async function _uploadFiles(files) {
 }
 
 /**
- * Mark an attachment for deletion (staged — committed on save).
- * Does NOT delete from the server until the chit is saved.
+ * Remove an attachment: hides it, shows the undo toast, and deletes on the server when the timer expires.
  * @param {string} attachmentId
  * @param {string} filename
  */
@@ -481,39 +480,51 @@ async function _deleteAttachment(attachmentId, filename) {
   }
   if (!confirmed) return;
 
-  // If this was a pending upload (uploaded this session), we can delete it immediately
-  // since it was never part of the saved state
-  var wasPendingUpload = _pendingUploads.indexOf(attachmentId) !== -1;
-  if (wasPendingUpload) {
-    // Remove from pending uploads and delete from server immediately
-    _pendingUploads = _pendingUploads.filter(function(id) { return id !== attachmentId; });
-    var chitId = window.currentChitId;
-    if (chitId) {
-      try {
-        await fetch(
-          '/api/chits/' + encodeURIComponent(chitId) + '/attachments/' + encodeURIComponent(attachmentId),
-          { method: 'DELETE' }
-        );
-      } catch (err) {
-        console.error('[Attachments] Failed to delete pending upload:', err);
-      }
-    }
-  } else {
-    // Mark for deletion on save — file stays on server until then
-    _pendingDeletes.push(attachmentId);
+  // Remove from the list immediately, then delete on the server once the undo timer expires.
+  var removedEntry = null;
+  var removedIndex = -1;
+  for (var i = 0; i < _attachmentsData.length; i++) {
+    if (_attachmentsData[i].id === attachmentId) { removedEntry = _attachmentsData[i]; removedIndex = i; break; }
   }
-
-  // Remove from local display data
+  console.log('[Attachments] Delete requested:', attachmentId, filename, 'index', removedIndex);
   _attachmentsData = _attachmentsData.filter(function(a) { return a.id !== attachmentId; });
   _renderAttachmentsList();
   _updateAttachmentCount();
-
-  // Mark editor as having unsaved changes
-  if (typeof setSaveButtonUnsaved === 'function') setSaveButtonUnsaved();
-
-  if (typeof cwocToast === 'function') cwocToast('Attachment removed', 'success');
+  cwocUndoToast('Attachment "' + _escHtml(filename) + '" removed', {
+    duration: 5000,
+    onUndo: function() {
+      console.log('[Attachments] Delete undone:', attachmentId);
+      if (!removedEntry) return;
+      _attachmentsData.splice(Math.min(removedIndex, _attachmentsData.length), 0, removedEntry);
+      _renderAttachmentsList();
+      _updateAttachmentCount();
+    },
+    onExpire: function() { _commitAttachmentDelete(attachmentId); },
+  });
 }
-
+/**
+ * Permanently delete an attachment on the server (file + chit metadata).
+ * @param {string} attachmentId
+ */
+async function _commitAttachmentDelete(attachmentId) {
+  var chitId = window.currentChitId;
+  if (!chitId) return;
+  var url = '/api/chits/' + encodeURIComponent(chitId) + '/attachments/' + encodeURIComponent(attachmentId);
+  try {
+    var resp = await fetch(url, { method: 'DELETE' });
+    if (!resp.ok) {
+      var body = await resp.text();
+      console.error('[Attachments] Server delete failed:', attachmentId, resp.status, body);
+      if (typeof cwocToast === 'function') cwocToast('Failed to delete attachment', 'error');
+      return;
+    }
+    _pendingUploads = _pendingUploads.filter(function(id) { return id !== attachmentId; });
+    console.log('[Attachments] Server delete OK:', attachmentId);
+  } catch (err) {
+    console.error('[Attachments] Server delete error:', attachmentId, err.message, err.stack);
+    if (typeof cwocToast === 'function') cwocToast('Failed to delete attachment', 'error');
+  }
+}
 /** Show upload progress indicator */
 function _showUploadProgress() {
   var existing = document.getElementById('attachmentProgress');

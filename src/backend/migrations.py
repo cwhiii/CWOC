@@ -5199,6 +5199,42 @@ def migrate_standardize_quick_reminder_alerts():
         conn.close()
 
 
+def migrate_resync_chits_with_attachments():
+    """Give every chit that has attachments a new sync_version.
+
+    Attachment upload/delete used to update the chit's attachments JSON without
+    bumping sync_version, so the Android app never pulled those changes. The
+    write path is fixed; this one-off pass makes devices re-pull the chits that
+    were already affected.
+    """
+    from src.backend.db import get_next_sync_version
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id FROM chits WHERE attachments IS NOT NULL AND attachments NOT IN ('', '[]', 'null')")
+        ids = [row[0] for row in cursor.fetchall()]
+        for chit_id in ids:
+            cursor.execute("UPDATE chits SET sync_version = ? WHERE id = ?", (get_next_sync_version(cursor), chit_id))
+        conn.commit()
+        logger.info(f"Re-synced {len(ids)} chit(s) with attachments")
+    except Exception as e:
+        logger.error(f"Error in migrate_resync_chits_with_attachments: {str(e)}")
+        raise
+    finally:
+        conn.close()
+
+
+def migrate_resync_chits_with_attachments_v2():
+    """Re-send every chit with attachments now that sync decodes the field.
+
+    The sync pull sent attachments as raw JSON text instead of a list, so the
+    Android app stored it double-encoded and showed no attachments. The
+    serializer is fixed; bumping sync_version makes devices re-pull these chits
+    and overwrite the bad local copies.
+    """
+    migrate_resync_chits_with_attachments()
+
+
 def run_once(migration, name=None):
     """Run a one-off migration unless the ledger says it already ran.
 
@@ -5260,5 +5296,31 @@ def migrate_fix_sent_email_draft_tags():
             logger.info(f"Cleaned up {len(rows)} sent email(s) with stale Drafts tag")
     except Exception as e:
         logger.warning(f"Email tag cleanup failed: {e}")
+    finally:
+        conn.close()
+
+
+def migrate_materialize_parent_tags():
+    """Register ancestor tags (e.g. "one" for "one/two") for every user once.
+    Earlier versions only stored leaf paths, so parents appeared in the tag
+    tree but could not be edited or deleted.
+    """
+    from src.backend.db import ensure_parent_tags
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT user_id, tags FROM settings WHERE tags IS NOT NULL")
+        for user_id, tags_raw in cursor.fetchall():
+            tags = deserialize_json_field(tags_raw) or []
+            if not isinstance(tags, list):
+                continue
+            added = ensure_parent_tags(tags)
+            if added:
+                cursor.execute("UPDATE settings SET tags = ? WHERE user_id = ?",
+                               (serialize_json_field(tags), user_id))
+                logger.info(f"Registered {added} parent tag(s) for user {user_id}")
+        conn.commit()
+    except Exception as e:
+        logger.warning(f"Parent tag materialization failed: {e}")
     finally:
         conn.close()

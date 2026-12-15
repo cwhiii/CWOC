@@ -114,6 +114,7 @@ Additional views accessible from the sidebar and navigation:
 - Notifications inbox with pending/dismissed/snoozed states
 - Snooze and dismiss with configurable snooze length
 - Optional "delete chit after dismissal"
+- Ephemeral Alarm (🗑 button on each alarm, web/mobile/app): the alarm removes itself once dismissed; locked off while repeat days are set
 - Cross-tab alarm coordination (only one tab fires the alarm)
 - Push notifications via Ntfy (phone notifications even when browser is closed)
 

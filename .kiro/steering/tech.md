@@ -118,8 +118,8 @@ REST endpoints under `/api/` — JSON in, JSON out. Fields like `tags`, `checkli
 - **Need a fresh full sync** → Reset the `since` value to 0 programmatically (in a migration or version-check block), triggering a full re-sync on next sync cycle without losing local state.
 
 **Fetching remote logs for debugging:**
-- Run `bash fetch-logs.sh` from a terminal on this machine to pull `/api/client-log` and `/api/server-log` into `.kiro/client-log.json` and `.kiro/server-log.json` (readable by Kiro's file tools).
-- The terminal sandbox cannot reach 192.168.1.111 directly (macOS firewall/sandbox restriction), so always use the fetch-logs script or ask the user to run it.
+- Run `bash "/home/cwhiii/Sync/vault/Secondary Data/Development/CWOC/fetch-logs.sh"` (Kiro can run it directly from its terminal on this Fedora machine) to pull `/api/client-log` and `/api/server-log` into `.kiro/client-log.json` and `.kiro/server-log.json` (readable by Kiro's file tools).
+- Kiro's terminal on this Fedora machine CAN reach 192.168.1.111 — run the fetch-logs script yourself instead of asking the user.
 
 ## Deployment Communication (MANDATORY)
 **After EVERY code change, explicitly state what needs to be deployed:**

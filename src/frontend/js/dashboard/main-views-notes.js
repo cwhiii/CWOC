@@ -14,6 +14,7 @@ function displayNotesView(chitsToDisplay) {
   chitList.innerHTML = "";
   const notesView = document.createElement("div");
   notesView.className = "notes-view";
+  enableNotesWheelRouting(notesView); // wheel = page scroll, Shift+wheel = scroll card
   const _viSettings = (window._cwocSettings || {}).visual_indicators || {};
 
   const filteredNotes = [...chitsToDisplay].filter((chit) => chit.note && chit.note.trim() !== "");

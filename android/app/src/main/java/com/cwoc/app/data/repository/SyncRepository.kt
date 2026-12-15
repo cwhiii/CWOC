@@ -3,6 +3,7 @@ package com.cwoc.app.data.repository
 import com.cwoc.app.data.local.dao.SyncMetadataDao
 import com.cwoc.app.data.local.entity.SyncMetadataEntity
 import com.cwoc.app.data.sync.SyncEngine
+import com.cwoc.app.data.sync.SyncPushEngine
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,7 +23,8 @@ sealed class SyncResult {
 @Singleton
 class SyncRepository @Inject constructor(
     private val syncMetadataDao: SyncMetadataDao,
-    private val syncEngine: SyncEngine
+    private val syncEngine: SyncEngine,
+    private val syncPushEngine: SyncPushEngine
 ) {
 
     /**
@@ -54,5 +56,21 @@ class SyncRepository @Inject constructor(
     suspend fun performIncrementalSync(): SyncResult {
         val hwm = getHighWaterMark()
         return syncEngine.performSync(since = hwm)
+    }
+
+    /**
+     * The standard pull-to-refresh sync used by every view and the chit editor:
+     * push local dirty records first (best-effort, never blocks the pull), then
+     * pull everything changed on the server since the high-water mark.
+     */
+    suspend fun pushAndPull(): SyncResult {
+        try {
+            val push = syncPushEngine.pushAll()
+            syncEngine.reportLog("[PTR] pushAll result: $push")
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_PTR", "pushAll failed: ${e.message}", e)
+            syncEngine.reportLog("[PTR] pushAll FAILED: ${e.javaClass.simpleName}: ${e.message}", "error")
+        }
+        return performIncrementalSync()
     }
 }

@@ -14,7 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from src.backend.db import (
     DB_PATH, serialize_json_field, deserialize_json_field,
-    get_next_sync_version, is_system_tag, chit_cache,
+    get_next_sync_version, is_system_tag, chit_cache, ensure_parent_tags,
 )
 from src.backend.routes.audit import (
     insert_audit_entry, compute_audit_diff, get_actor_from_request, _run_auto_prune,
@@ -287,6 +287,8 @@ async def save_settings(request: Request, background_tasks: BackgroundTasks):
                     content={"error": f"Rename would cause path collision(s): {', '.join(collisions)}"}
                 )
 
+        # G. Register ancestor paths ("one" for "one/two") as real, editable tags
+        ensure_parent_tags(incoming_tags)
         # Update body with processed tags
         body["tags"] = incoming_tags
 
@@ -767,7 +769,16 @@ def set_alert_state(body: dict, request: Request):
         )
         conn.commit()
         _broadcast_alert_state(alert_key, state, until_ts)
-        return {"alert_key": alert_key, "state": state, "until_ts": until_ts}
+        # Ephemeral Alarm: a real dismiss removes the alarm itself. Done here so every
+        # platform (web, mobile web, app) gets the same result from its dismiss report.
+        # keep_alarm: the dismiss only cancels a snooze because the alarm was switched off.
+        removed = None
+        if state == "dismissed" and not body.get("keep_alarm"):
+            try:
+                removed = _remove_ephemeral_alarm(conn, alert_key, user_id, request)
+            except Exception as e:
+                logger.error(f"[Ephemeral] Removing ephemeral alarm for key {alert_key} failed: {str(e)}", exc_info=True)
+        return {"alert_key": alert_key, "state": state, "until_ts": until_ts, "ephemeral_removed": removed}
     except HTTPException:
         raise
     except Exception as e:
@@ -776,6 +787,131 @@ def set_alert_state(body: dict, request: Request):
     finally:
         if conn:
             conn.close()
+
+
+# ── Ephemeral alarms ─────────────────────────────────────────────────────────
+# An alarm with "ephemeral": true and no repeat days removes itself once it is
+# dismissed. Only the alarm goes: a chit alarm is taken out of the chit's alerts
+# (the chit stays), an independent alarm is deleted. Dismiss keys:
+#   "ia-{id}"            independent alarm
+#   "{chit_id}-{index}"  chit alarm (index into the chit's alerts list)
+# Other keys (trigger keys with a date, snooze-refire keys) are ignored.
+
+# Keys handled in the last few minutes. A dismiss is often reported more than once
+# (several tabs, web + phone); after a chit alarm is removed the next alarm moves
+# into its index, and a repeat report must not remove that one too.
+_ephemeral_recent = {}
+_EPHEMERAL_REPEAT_WINDOW_S = 600
+
+
+def _is_ephemeral_alarm(alarm) -> bool:
+    if not isinstance(alarm, dict) or not alarm.get("ephemeral"):
+        return False
+    return not alarm.get("days")
+
+
+def _ephemeral_seen_recently(key: str) -> bool:
+    now = datetime.utcnow().timestamp()
+    for k in [k for k, ts in _ephemeral_recent.items() if now - ts > _EPHEMERAL_REPEAT_WINDOW_S]:
+        del _ephemeral_recent[k]
+    if key in _ephemeral_recent:
+        return True
+    _ephemeral_recent[key] = now
+    return False
+
+
+def _remove_ephemeral_alarm(conn, alert_key: str, user_id: str, request: Request):
+    """Remove the ephemeral alarm behind a dismiss key. Returns a short description, or None."""
+    # Trigger keys ("…-14:07-Tue Dec 15 2026") and snooze-refire keys aren't alarm ids
+    if " " in alert_key or ":" in alert_key or alert_key.startswith("snooze-refire-"):
+        return None
+    if alert_key.startswith("ia-"):
+        return _remove_ephemeral_independent(conn, alert_key[3:], user_id, request)
+    chit_id, sep, idx_str = alert_key.rpartition("-")
+    if not sep or not chit_id or not idx_str.isdigit():
+        return None
+    return _remove_ephemeral_chit_alarm(conn, chit_id, int(idx_str), user_id, request)
+
+
+def _remove_ephemeral_independent(conn, alert_id: str, user_id: str, request: Request):
+    cursor = conn.cursor()
+    cursor.execute("SELECT _type, name, data FROM standalone_alerts WHERE id=? AND owner_id=?", (alert_id, user_id))
+    row = cursor.fetchone()
+    if not row:
+        logger.info(f"[Ephemeral] Dismissed independent alert {alert_id}: not found (already removed?)")
+        return None
+    _type, name, data_str = row
+    data = deserialize_json_field(data_str) or {}
+    if isinstance(data.get("data"), dict) and "time" not in data:
+        data = data["data"]  # legacy nested shape
+    if _type != "alarm" or not _is_ephemeral_alarm(data):
+        return None
+    if _ephemeral_seen_recently("ia-" + alert_id):
+        return None
+    cursor.execute("DELETE FROM standalone_alerts WHERE id=? AND owner_id=?", (alert_id, user_id))
+    try:
+        actor = get_actor_from_request(request)
+        insert_audit_entry(conn, "independent_alert", alert_id, "deleted", actor,
+                           entity_summary=f"Ephemeral alarm removed after dismiss: {name or 'alarm'}")
+    except Exception as e:
+        logger.error(f"[Ephemeral] Audit logging failed for independent alarm {alert_id}: {str(e)}")
+    conn.commit()
+    logger.info(f"[Ephemeral] Deleted ephemeral independent alarm {alert_id} ({name or 'no name'}) after dismiss")
+    _broadcast_standalone_alerts_changed("deleted", alert_id)
+    _broadcast_ephemeral_change({"type": "alerts_changed"})
+    return f"independent alarm {alert_id}"
+
+
+def _remove_ephemeral_chit_alarm(conn, chit_id: str, idx: int, user_id: str, request: Request):
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT title, alerts, tags FROM chits WHERE id=? AND owner_id=? AND (deleted = 0 OR deleted IS NULL)",
+        (chit_id, user_id))
+    row = cursor.fetchone()
+    if not row:
+        return None
+    title, alerts_str, tags_str = row
+    alerts = deserialize_json_field(alerts_str) or []
+    if not isinstance(alerts, list) or idx >= len(alerts):
+        logger.info(f"[Ephemeral] Dismissed {chit_id}-{idx}: no alert at that index ({len(alerts) if isinstance(alerts, list) else 0} alerts)")
+        return None
+    alarm = alerts[idx]
+    if not isinstance(alarm, dict) or alarm.get("_type") != "alarm" or not _is_ephemeral_alarm(alarm):
+        return None
+    if _ephemeral_seen_recently(f"{chit_id}-{idx}"):
+        logger.info(f"[Ephemeral] Dismissed {chit_id}-{idx}: already handled a moment ago, skipping")
+        return None
+    remaining = alerts[:idx] + alerts[idx + 1:]
+    has_alarm = any(isinstance(a, dict) and a.get("_type") == "alarm" for a in remaining)
+    tags = deserialize_json_field(tags_str) or []
+    if not has_alarm and isinstance(tags, list):
+        tags = [t for t in tags if t != "CWOC_System/Alarms"]
+    sync_version = get_next_sync_version(cursor)
+    cursor.execute(
+        "UPDATE chits SET alerts=?, alarm=?, tags=?, sync_version=?, modified_datetime=? WHERE id=?",
+        (serialize_json_field(remaining) if remaining else None, 1 if has_alarm else 0,
+         serialize_json_field(tags), sync_version, datetime.utcnow().isoformat(), chit_id))
+    try:
+        actor = get_actor_from_request(request)
+        insert_audit_entry(conn, "chit", chit_id, "updated", actor,
+                           changes=[{"field": "alerts", "old": alerts_str, "new": serialize_json_field(remaining)}],
+                           entity_summary=f"Ephemeral alarm removed after dismiss: {title or 'chit'}")
+    except Exception as e:
+        logger.error(f"[Ephemeral] Audit logging failed for chit {chit_id}: {str(e)}")
+    conn.commit()
+    chit_cache.invalidate(user_id)
+    logger.info(f"[Ephemeral] Removed ephemeral alarm {idx} ({alarm.get('time')}) from chit {chit_id} \"{title}\" after dismiss; {len(remaining)} alert(s) left")
+    _broadcast_ephemeral_change({"type": "chit_updated", "chit_id": chit_id})
+    _broadcast_ephemeral_change({"type": "chits_changed", "entity": "chit", "chit_id": chit_id})
+    return f"alarm {idx} of chit {chit_id}"
+
+
+def _broadcast_ephemeral_change(payload: dict) -> None:
+    try:
+        from src.backend.routes.health import broadcast_sync_from_thread
+        broadcast_sync_from_thread(payload)
+    except Exception as e:
+        logger.error(f"[Ephemeral] Broadcast {payload.get('type')} failed: {str(e)}")
 
 
 @router.delete("/api/alert-state/cleanup")

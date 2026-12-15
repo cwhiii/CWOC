@@ -409,7 +409,7 @@ button:disabled:not(.status-icon-button):not(.sidebar-close-btn):not(.mobile-vie
     width: 100%;
     height: 100%;
     background: rgba(0, 0, 0, 0.5);
-    z-index: 9999;
+    z-index: 10002;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -973,28 +973,75 @@ input:checked + .slider:before {
 /* ── Shared Alarm Card (cwocBuildAlarmCard) ─────────────────────────────── */
 /* Used by both the chit editor and the independent alerts board */
 
+/* Same color as the dashboard buttons (--btn-bg #8b5a2b / --btn-border #5a3f2a;
+   literal here because the editor page doesn't load the dashboard variables),
+   with light text. Fields and buttons inside keep solid light backgrounds.
+   Spacing between cards comes from the container — editor lists get a small margin. */
 .cwoc-alarm-card {
-    border: 1px solid #e0d4b5;
-    border-radius: 4px;
-    padding: 0.4em 0.6em;
-    margin-bottom: 0.4em;
+    border: 1px solid #e8c872; /* light gold */
+    border-radius: 6px;
+    padding: 0.35em 0.5em;
+    background: #8b5a2b;
+    color: #fdf5e6;
 }
-
+.cwoc-alarm-card .cwoc-alarm-name,
+.cwoc-alarm-card .cwoc-alarm-time,
+.cwoc-alarm-card .cwoc-alarm-toggle,
+.cwoc-alarm-card .cwoc-alarm-del {
+    background: #fdf5e6;
+    color: #1a1208;
+}
+.cwoc-alarm-card .cwoc-alarm-toggle:hover,
+.cwoc-alarm-card .cwoc-alarm-del:hover {
+    background: #f0e0c8;
+}
+.cwoc-alarm-card .cwoc-alarm-day-label {
+    color: #fdf5e6;
+}
+#alarms-container .cwoc-alarm-card {
+    margin-bottom: 0.5em;
+}
+/* Every other alarm in the editor list is a darker brown (same as the independent board) */
+#alarms-container .cwoc-alarm-card:nth-of-type(even) {
+    background: #5e3d22;
+}
+#alarms-container .cwoc-alarm-card.cwoc-alarm-disabled:nth-of-type(even) {
+    background: #574a3d;
+}
 .cwoc-alarm-card.cwoc-alarm-disabled {
-    background: rgba(0, 0, 0, 0.04);
+    background: #6e5a46;
 }
 
+/* Line 1: [On/Off · 🔊] · time (centered) · [delete] — equal side columns keep the time centered */
 .cwoc-alarm-card-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
     gap: 0.4em;
     margin-bottom: 0.3em;
-    flex-wrap: wrap;
 }
-
+.cwoc-alarm-row-left {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    justify-self: start;
+}
+.cwoc-alarm-row-right {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    justify-self: end;
+}
+/* Line 2: the name, full width */
+.cwoc-alarm-name-row {
+    display: flex;
+    margin-bottom: 0.3em;
+}
 .cwoc-alarm-name {
-    flex: 1;
-    min-width: 60px;
+    flex: 1 1 auto;
+    width: 100%;
+    box-sizing: border-box;
+    min-width: 0;
     font-size: 0.9em;
     padding: 3px 5px;
     border: 1px solid #d4c4a0;
@@ -1003,11 +1050,14 @@ input:checked + .slider:before {
     font-family: 'Lora', Georgia, serif;
 }
 
+/* Just wide enough for "22:22" (same width in 12-hour mode); the name gets the rest */
 .cwoc-alarm-time {
+    flex: 0 0 auto;
+    box-sizing: border-box; /* height comes from --cwoc-alert-ctl-h (top row) */
     font-size: 1.1em;
-    padding: 3px 6px;
+    padding: 0 2px;
     font-weight: bold;
-    width: 7em;
+    width: calc(5ch + 6px);
     cursor: pointer;
     text-align: center;
     border: 1px solid #d4c4a0;
@@ -1018,7 +1068,7 @@ input:checked + .slider:before {
 
 .cwoc-alarm-toggle,
 .cwoc-alarm-del {
-    padding: 2px 8px;
+    padding: 0 8px;
     cursor: pointer;
     border: 1px solid #d4c4a0;
     border-radius: 3px;
@@ -1031,14 +1081,64 @@ input:checked + .slider:before {
     background: rgba(139, 90, 43, 0.12);
 }
 
+/* Line 3: the days — seven circles (initial letter) on one line */
 .cwoc-alarm-days {
     display: flex;
-    gap: 0.3em;
-    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 3px;
+    flex-wrap: nowrap;
     font-size: 0.8em;
     margin-top: 0.15em;
 }
 
+/* Day pills: green with black text when on, grey with red text when off.
+   The checkbox inside is visually hidden; clicking the pill toggles it. */
+/* Day circles: the day's initial; the same height as the top-row controls.
+   On: green with black text. Off: grey with red text, faded and not bold. */
+.cwoc-alarm-day {
+    position: relative; /* anchors the hidden checkbox */
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: var(--cwoc-alert-ctl-h, 30px);
+    height: var(--cwoc-alert-ctl-h, 30px);
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid #a9a39a;
+    border-radius: 50%;
+    background: #d9d6d0;
+    color: #b22222;
+    font-size: 14px;
+    font-weight: normal;
+    opacity: 0.5;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.cwoc-alarm-day.cwoc-alarm-day-on {
+    background: #6fbf73;
+    border-color: #3d8b40;
+    color: #000;
+    font-weight: bold;
+    opacity: 1;
+}
+.cwoc-alarm-day:focus-within {
+    outline: 2px solid #6b4e31;
+    outline-offset: 1px;
+}
+.cwoc-alarm-day-cb {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+@media (max-width: 600px) {
+    /* Circles take their size from --cwoc-alert-ctl-h (36px on phones) */
+}
+/* "Delete chit after dismissal" label (and other inline checkbox labels) */
 .cwoc-alarm-day-label {
     display: flex;
     align-items: center;

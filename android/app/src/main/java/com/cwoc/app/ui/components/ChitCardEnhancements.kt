@@ -38,6 +38,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.cwoc.app.data.local.entity.ChitEntity
 import com.cwoc.app.ui.util.GeocodingUtil
+import com.cwoc.app.util.parseStoredDateTime
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.time.LocalDate
@@ -462,7 +463,7 @@ fun isOverdue(chit: ChitEntity): Boolean {
     val dueStr = chit.dueDatetime ?: return false
     return try {
         val due = if (dueStr.contains("T")) {
-            LocalDateTime.parse(dueStr.replace("Z", ""), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+            (parseStoredDateTime(dueStr) ?: throw IllegalArgumentException("bad due: $dueStr"))
                 .toLocalDate()
         } else {
             LocalDate.parse(dueStr, DateTimeFormatter.ISO_LOCAL_DATE)
@@ -709,7 +710,7 @@ fun isPastEvent(chit: ChitEntity): Boolean {
     val dateStr = chit.endDatetime ?: chit.startDatetime ?: chit.pointInTime ?: return false
     return try {
         if (dateStr.contains("T")) {
-            val dt = LocalDateTime.parse(dateStr.replace("Z", ""), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+            val dt = parseStoredDateTime(dateStr) ?: throw IllegalArgumentException("bad date: $dateStr")
             dt.isBefore(LocalDateTime.now())
         } else {
             val d = LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
@@ -822,10 +823,7 @@ fun filterSnoozedItems(items: List<ChitEntity>, hideSnoozed: Boolean = true): Li
             true // Not snoozed — show it
         } else {
             try {
-                val snoozeEnd = LocalDateTime.parse(
-                    snoozedUntil.replace("Z", ""),
-                    DateTimeFormatter.ISO_LOCAL_DATE_TIME
-                )
+                val snoozeEnd = parseStoredDateTime(snoozedUntil) ?: throw IllegalArgumentException("bad snooze: $snoozedUntil")
                 // Show the item if snooze has expired (snoozeEnd is in the past)
                 snoozeEnd.isBefore(now)
             } catch (e: Exception) {

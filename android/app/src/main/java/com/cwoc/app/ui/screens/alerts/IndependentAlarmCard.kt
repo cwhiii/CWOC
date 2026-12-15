@@ -38,15 +38,31 @@ import androidx.compose.ui.unit.sp
 import com.cwoc.app.data.local.entity.StandaloneAlertEntity
 import com.cwoc.app.sound.SoundCategory
 import com.cwoc.app.ui.components.SoundPicker
+import com.cwoc.app.ui.components.SoundToggleButton
+import com.cwoc.app.ui.components.AlarmDayColors
+import com.cwoc.app.ui.components.AlertCardColors
+import com.cwoc.app.ui.components.AlertCardControls
+import com.cwoc.app.ui.components.AlertNameField
+import com.cwoc.app.ui.components.AlertDeleteButton
+import com.cwoc.app.ui.components.AlertEphemeralButton
+import com.cwoc.app.ui.components.AlarmDayCircle
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 
 // ─── Theme Colors ───────────────────────────────────────────────────────────────
 
-private val ParchmentBrown = Color(0xFF6B4E31)
-private val ParchmentCardBg = Color(0xFFFFF8F0)
 private val EnabledGreen = Color(0xFF2E7D32)
 private val DisabledGray = Color(0xFF9E9E9E)
+/** "Off" text on the light On/Off pill (darker than DisabledGray for contrast) */
+private val OffPillText = Color(0xFF5F5F5F)
+
 private val DimmedAlpha = 0.4f
 
 // ─── Day abbreviations in canonical order (Sunday=0 through Saturday=6) ─────────
@@ -66,7 +82,9 @@ private val ALL_DAYS = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 fun IndependentAlarmCard(
     alert: StandaloneAlertEntity,
     viewModel: AlertsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Odd position in its section: use the alternate (darker) shade */
+    alternate: Boolean = false
 ) {
     val context = LocalContext.current
     val gson = remember { Gson() }
@@ -88,12 +106,15 @@ fun IndependentAlarmCard(
         val nested = alarmData["data"] as? Map<String, Any>
         if (nested != null && alarmData["time"] == null) nested else alarmData
     }
-    val time = (effectiveData["time"] as? String) ?: "00:00"
+    // "" until the user picks a time (new alarms start without one)
+    val time = (effectiveData["time"] as? String) ?: ""
     val days = remember(effectiveData) {
         @Suppress("UNCHECKED_CAST")
         (effectiveData["days"] as? List<String>) ?: emptyList()
     }
     val enabled = (effectiveData["enabled"] as? Boolean) ?: true
+    // Ephemeral Alarm: the alarm deletes itself once dismissed; never with repeat days
+    val ephemeral = (effectiveData["ephemeral"] as? Boolean) ?: false
 
     // Settings from ViewModel
     val timeFormat by viewModel.timeFormat.collectAsState()
@@ -101,7 +122,6 @@ fun IndependentAlarmCard(
 
     // Local state for name editing
     var nameText by remember(alert.name) { mutableStateOf(alert.name ?: "") }
-    var hadFocus by remember { mutableStateOf(false) }
 
     // Compute ordered days based on week_start_day setting
     val orderedDays = remember(weekStartDay) {
@@ -116,23 +136,33 @@ fun IndependentAlarmCard(
 
     // Content opacity based on enabled state
     val contentAlpha = if (enabled) 1f else DimmedAlpha
+    // Time box: exactly wide enough for "22:22" (same width in 12-hour mode);
+    // the name field gets the rest of the row
+    val timeStyle = MaterialTheme.typography.titleLarge.copy(
+        fontWeight = FontWeight.Bold,
+        color = AlertCardColors.Content
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val timeBoxWidth = remember(timeStyle, density) {
+        with(density) { textMeasurer.measure("22:22", timeStyle).size.width.toDp() } + 2.dp
+    }
+    // This alarm's sound picker is hidden behind the 🔊 button
+    var soundOpen by remember { mutableStateOf(false) }
 
     // Opens the time picker pre-set to the current alarm time.
     val openTimePicker: () -> Unit = {
+        // No time yet: open the picker at the current time
         val parts = time.split(":")
-        val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
-        val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+        val nowTime = java.time.LocalTime.now()
+        val hour = parts.getOrNull(0)?.toIntOrNull() ?: nowTime.hour
+        val minute = parts.getOrNull(1)?.toIntOrNull() ?: nowTime.minute
         TimePickerDialog(
             context,
             { _, selectedHour, selectedMinute ->
                 val newTime = "%02d:%02d".format(selectedHour, selectedMinute)
-                // Auto-select today's day if no days selected
-                val updatedDays = if (days.isEmpty()) {
-                    val today = java.time.LocalDateTime.now().dayOfWeek
-                        .getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH)
-                    listOf(today)
-                } else days
-                saveAlarm(viewModel, alert.id, nameText, newTime, updatedDays, enabled, effectiveData)
+                // Setting a time never adds a repeat day: no days = rings at the next occurrence
+                saveAlarm(viewModel, alert.id, nameText, newTime, days, enabled, effectiveData)
             },
             hour,
             minute,
@@ -140,12 +170,24 @@ fun IndependentAlarmCard(
         ).show()
     }
 
+    // Just created with the + button: open the time picker once the card is shown
+    val openPickerForId by viewModel.openTimePickerForId.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(openPickerForId) {
+        if (openPickerForId == alert.id) {
+            viewModel.consumeOpenTimePicker()
+            openTimePicker()
+        }
+    }
     // Compact layout: two rows inside a tight card.
     //   Row 1: time · name · On/Off · delete
     //   Row 2: seven tappable day letters
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = ParchmentCardBg),
+        colors = CardDefaults.cardColors(
+            containerColor = AlertCardColors.background(alternate, enabled),
+            contentColor = AlertCardColors.Content
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, AlertCardColors.Border),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         shape = RoundedCornerShape(6.dp)
     ) {
@@ -155,111 +197,123 @@ fun IndependentAlarmCard(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // ─── Row 1: Time + name + On/Off + delete ──────────────────────
+            // Three lines: (1) On/Off · time · 🔊 · … · delete, (2) name, (3) days
+            // ─── Line 1: [On/Off · 🔊] · time (centered) · [❌ at the right] ───
+            // The two sides take equal width, so the time sits in the middle of the row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = displayTime,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = ParchmentBrown
-                    ),
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // On/Off pill (control height, text centered)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(AlertCardControls.ControlHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AlertCardColors.Content)
+                            .clickable { saveAlarm(viewModel, alert.id, nameText, time, days, !enabled, effectiveData) }
+                            .padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = if (enabled) "On" else "Off",
+                            color = if (enabled) EnabledGreen else OffPillText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
+
+                    // Sound: grey = default, colored = this alarm has its own sound
+                    SoundToggleButton(
+                        soundId = effectiveData["sound"] as? String,
+                        open = soundOpen,
+                        onToggle = { soundOpen = !soundOpen }
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .width(timeBoxWidth)
+                        .height(AlertCardControls.ControlHeight)
                         .alpha(contentAlpha)
                         .clickable(onClick = openTimePicker)
-                )
+                ) {
+                    Text(
+                        text = displayTime,
+                        style = timeStyle,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        textAlign = TextAlign.Center
+                    )
+                }
 
-                // Name — BasicTextField avoids Material TextField's 56dp minimum height
-                BasicTextField(
-                    value = nameText,
-                    onValueChange = { nameText = it },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = ParchmentBrown,
-                        fontSize = 15.sp
-                    ),
-                    cursorBrush = SolidColor(ParchmentBrown),
-                    modifier = Modifier
-                        .weight(1f)
-                        .alpha(contentAlpha)
-                        .onFocusChanged { focusState ->
-                            if (hadFocus && !focusState.isFocused && nameText != (alert.name ?: "")) {
-                                // Save on focus loss
-                                saveAlarm(viewModel, alert.id, nameText, time, days, enabled, effectiveData)
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Ephemeral Alarm (🗑), between the time and delete
+                        AlertEphemeralButton(
+                            on = ephemeral,
+                            locked = days.isNotEmpty(),
+                            onToggle = {
+                                val withEphemeral = LinkedHashMap<String, Any?>(effectiveData)
+                                withEphemeral["ephemeral"] = !ephemeral
+                                saveAlarm(viewModel, alert.id, nameText, time, days, enabled, withEphemeral)
                             }
-                            hadFocus = focusState.isFocused
-                        },
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (nameText.isEmpty()) {
-                                Text("Alarm name", color = Color(0xFF8B7355), fontSize = 15.sp)
-                            }
-                            inner()
-                        }
-                    }
-                )
-
-                // On/Off pill
-                Text(
-                    text = if (enabled) "On" else "Off",
-                    color = if (enabled) EnabledGreen else DisabledGray,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (enabled) EnabledGreen.copy(alpha = 0.15f) else DisabledGray.copy(alpha = 0.15f)
                         )
-                        .clickable { saveAlarm(viewModel, alert.id, nameText, time, days, !enabled, effectiveData) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-
-                // Delete
-                Text(
-                    text = "❌",
-                    fontSize = 14.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { viewModel.deleteStandaloneAlert(alert.id) }
-                        .padding(4.dp)
-                )
+                        // Delete
+                        AlertDeleteButton(onClick = { viewModel.deleteStandaloneAlert(alert.id) })
+                    }
+                }
             }
-
-            // ─── Row 2: Day toggles (tap a letter to toggle that day) ──────
+            // ─── Line 2: the alarm name on its own line ───────────────────
+            AlertNameField(
+                value = nameText,
+                onValueChange = { nameText = it },
+                placeholder = "Alarm name",
+                onCommit = { committed ->
+                    if (committed != (alert.name ?: "")) {
+                        saveAlarm(viewModel, alert.id, committed, time, days, enabled, effectiveData)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(contentAlpha)
+            )
+            // ─── Line 3: day circles (initial letter; tap to toggle) ──────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(contentAlpha),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 orderedDays.forEach { day ->
                     val isSelected = days.contains(day)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) ParchmentBrown else Color.Transparent)
-                            .border(1.dp, if (isSelected) ParchmentBrown else DisabledGray, CircleShape)
-                            .clickable {
-                                val updatedDays = if (isSelected) days - day else days + day
-                                saveAlarm(viewModel, alert.id, nameText, time, updatedDays, enabled, effectiveData)
-                            }
-                    ) {
-                        Text(
-                            text = day.take(1), // S, M, T, W, T, F, S
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) ParchmentCardBg else DisabledGray
-                        )
-                    }
+                    AlarmDayCircle(
+                        day = day,
+                        selected = isSelected,
+                        onClick = {
+                            val updatedDays = if (isSelected) days - day else days + day
+                            // A repeating alarm can't be ephemeral
+                            val base = if (updatedDays.isNotEmpty() && ephemeral) {
+                                LinkedHashMap<String, Any?>(effectiveData).also { it["ephemeral"] = false }
+                            } else effectiveData
+                            saveAlarm(viewModel, alert.id, nameText, time, updatedDays, enabled, base)
+                        }
+                    )
                 }
             }
-            // ─── Row 3: sound (sound library, category "alarm") ────────────
-            SoundPicker(
+            // ─── Below the days, while open: sound picker (sound library, category "alarm") ───
+            if (soundOpen) SoundPicker(
                 category = SoundCategory.ALARM,
                 soundId = effectiveData["sound"] as? String,
                 onSoundChange = { newSound ->
@@ -267,7 +321,7 @@ fun IndependentAlarmCard(
                     if (newSound.isNullOrBlank()) withSound.remove("sound") else withSound["sound"] = newSound
                     saveAlarm(viewModel, alert.id, nameText, time, days, enabled, withSound)
                 },
-                label = "Sound"
+                label = null
             )
         }
     }
@@ -280,6 +334,8 @@ fun IndependentAlarmCard(
  * "24hour" → "HH:MM", anything else → "h:MM AM/PM"
  */
 private fun formatAlarmTime(time: String, timeFormat: String): String {
+    // No time set yet — show a placeholder (tap it to pick a time)
+    if (time.isBlank()) return "--:--"
     val parts = time.split(":")
     val hour = parts.getOrNull(0)?.toIntOrNull() ?: 0
     val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0

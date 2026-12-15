@@ -12,10 +12,7 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.cwoc.app.widget.refresh.WidgetLog
 
 /**
  * Omni View widget provider — displays a scrollable list of chit cards
@@ -32,14 +29,14 @@ import kotlinx.coroutines.launch
  */
 class OmniViewWidgetProvider : AppWidgetProvider() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "OmniView", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "OmniView", "onUpdate") {
             appWidgetIds.forEach { widgetId ->
                 updateWidget(context, appWidgetManager, widgetId)
             }
@@ -74,6 +71,7 @@ class OmniViewWidgetProvider : AppWidgetProvider() {
 
         // Auth guard: check if user is logged in
         if (!WidgetDataProvider.isLoggedIn(context)) {
+            WidgetLog.log(context, "OmniView", "widget $widgetId: not logged in → auth guard")
             showAuthGuard(views)
             appWidgetManager.updateAppWidget(widgetId, views)
             return
@@ -82,6 +80,9 @@ class OmniViewWidgetProvider : AppWidgetProvider() {
         // Show the list content (factory handles data loading)
         showListContent(context, views, widgetId)
         appWidgetManager.updateAppWidget(widgetId, views)
+        // Ask the RemoteViewsFactory to reload so sync/CRUD refreshes show new chits
+        appWidgetManager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list)
+        WidgetLog.log(context, "OmniView", "widget $widgetId: list adapter set + data change notified")
     }
 
     /**

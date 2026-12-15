@@ -175,7 +175,7 @@ class TasksViewModel @Inject constructor(
 
     /** Whether completed tasks are greyed out in the timeline. Persisted to SharedPreferences. */
     val greyOutCompleted = MutableStateFlow(
-        prefs.getBoolean("timeline_grey_out_completed", false)
+        prefs.getBoolean("timeline_grey_out_completed", true)
     )
 
     /** Current drag-to-link state. Non-null when user is dragging from a node to create a dependency. */
@@ -468,6 +468,12 @@ class TasksViewModel @Inject constructor(
      */
     fun clearHighlight() {
         highlightedNodes.value = emptySet()
+    }
+
+    /** Send a timeline diagnostic line to the server client log (fire-and-forget). */
+    fun reportTimelineLog(message: String) {
+        android.util.Log.d("Timeline", message)
+        viewModelScope.launch { syncEngine.reportLog(message, "info") }
     }
 
     init {

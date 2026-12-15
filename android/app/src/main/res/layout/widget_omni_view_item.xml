@@ -9,7 +9,8 @@
     android:padding="0dp">
 
     <!-- Colored left border (category color set programmatically) -->
-    <View
+    <!-- FrameLayout, not View: RemoteViews refuses to inflate plain android.view.View -->
+    <FrameLayout
         android:id="@+id/item_category_border"
         android:layout_width="4dp"
         android:layout_height="match_parent"

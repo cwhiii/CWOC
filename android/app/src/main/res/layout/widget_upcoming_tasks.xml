@@ -16,10 +16,13 @@
         android:textStyle="bold"
         android:paddingBottom="4dp" />
 
-    <ListView
+    <!-- LinearLayout, not ListView: rows are added directly via RemoteViews.addView(),
+         which AdapterViews (ListView) reject — that made the widget fail to load. -->
+    <LinearLayout
         android:id="@+id/widget_list"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
 
     <TextView
         android:id="@+id/widget_empty"

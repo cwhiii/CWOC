@@ -443,10 +443,7 @@ function renderAlarmsContainer() {
       },
       onTimeChange: function(time24) {
         window._alertsData.alarms[idx].time = time24;
-        if (!window._alertsData.alarms[idx].days || window._alertsData.alarms[idx].days.length === 0) {
-          window._alertsData.alarms[idx].days = [_dayAbbr(new Date())];
-          renderAlarmsContainer();
-        }
+        // Setting a time never adds a repeat day: no days = rings at the next occurrence
         setSaveButtonUnsaved();
       },
       onDaysChange: function(days) {
@@ -457,6 +454,10 @@ function renderAlarmsContainer() {
       onDelete: function() { deleteAlarmItem(idx); },
       onSoundChange: function(soundId) {
         window._alertsData.alarms[idx].sound = soundId;
+        setSaveButtonUnsaved();
+      },
+      onEphemeralChange: function(val) {
+        window._alertsData.alarms[idx].ephemeral = val;
         setSaveButtonUnsaved();
       },
       onDeleteAfterDismissChange: function(val) {
@@ -1092,13 +1093,18 @@ let _editingAlarmIdx = null;
 
 function openAlarmModal(event) {
   if (event) event.stopPropagation();
-  // Add a new alarm inline — no modal needed, default time to now+1min, days to today
-  const now = new Date();
-  now.setMinutes(now.getMinutes() + 1);
-  const defaultTime = `${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")}`;
-  window._alertsData.alarms.push({ _type: "alarm", name: "", time: defaultTime, recurrence: "none", days: [_dayAbbr(new Date())], enabled: true });
+  // Add a new alarm inline — no time until the user sets one (an alarm with no
+  // time never rings); setting a time never adds a repeat day
+  // New alarms: no repeat days (ring once) and Ephemeral on
+  window._alertsData.alarms.push({ _type: "alarm", name: "", time: "", recurrence: "none", days: [], enabled: true, ephemeral: true });
   renderAlarmsContainer();
   setSaveButtonUnsaved();
+  // Go straight to choosing the new alarm's time (it's the last card)
+  const cards = document.querySelectorAll("#alarms-container .cwoc-alarm-card");
+  if (cards.length) {
+    cards[cards.length - 1].scrollIntoView({ block: "nearest" });
+    cwocOpenAlarmTimePicker(cards[cards.length - 1]);
+  }
 }
 
 function editAlarmItem(idx) {
@@ -1125,9 +1131,12 @@ function addAlarm() {
   const alarm = { _type: "alarm", name, time, recurrence, days, enabled: true };
   if (_editingAlarmIdx !== null) {
     alarm.sound = window._alertsData.alarms[_editingAlarmIdx].sound || '';
+    if (days.length === 0 && window._alertsData.alarms[_editingAlarmIdx].ephemeral) alarm.ephemeral = true;
     window._alertsData.alarms[_editingAlarmIdx] = alarm;
     _editingAlarmIdx = null;
   } else {
+    // New alarms are ephemeral unless they repeat
+    if (days.length === 0) alarm.ephemeral = true;
     window._alertsData.alarms.push(alarm);
   }
   closeAlarmModal(true);
@@ -1144,7 +1153,7 @@ function toggleAlarmEnabled(idx) {
       var _snKey = _chitId + '-' + idx;
       if (window._sharedSnoozeRegistry && window._sharedSnoozeRegistry[_snKey]) {
         delete window._sharedSnoozeRegistry[_snKey];
-        if (typeof _sharedPersistDismiss === 'function') _sharedPersistDismiss(_snKey);
+        if (typeof _sharedPersistDismiss === 'function') _sharedPersistDismiss(_snKey, { keepAlarm: true });
         if (typeof syncSend === 'function') syncSend('alert_dismissed', { snoozeKey: _snKey });
       }
     }
@@ -1176,6 +1185,8 @@ function openTimerModal(event) {
   window._timerRuntime[idx] = { remaining: 0, intervalId: null, running: false };
   renderTimersContainer();
   setSaveButtonUnsaved();
+  // Go straight to entering the new timer's duration (it's the last card)
+  cwocFocusTimerDuration(document.getElementById("timers-container"));
 }
 
 function editTimerItem(idx) {
@@ -1275,12 +1286,13 @@ function renderStopwatchesContainer() {
     const rt = window._swRuntime[idx];
 
     const wrap = document.createElement("div");
-    wrap.style.cssText = "border:1px solid #e0d4b5;border-radius:4px;padding:0.4em 0.6em;margin-bottom:0.4em;";
+    wrap.style.cssText = "border:1px solid #e8c872;border-radius:6px;padding:0.4em 0.6em;margin-bottom:0.5em;"; // light gold border, like alarm cards
     wrap.id = `sw-wrap-${idx}`;
 
     // Name row
     const nameRow = document.createElement("div");
     nameRow.style.cssText = "display:flex;align-items:center;gap:0.4em;margin-bottom:0.3em;";
+    nameRow.className = "cwoc-alert-top-row"; // same-height controls (shared-alerts.css)
     const nameInput = document.createElement("input");
     nameInput.type = "text";
     nameInput.value = sw.name || "";
@@ -1425,15 +1437,23 @@ function renderTimersContainer() {
   window._alertsData.timers.forEach((timer, idx) => {
     if (!window._timerRuntime[idx]) {
       window._timerRuntime[idx] = { remaining: timer.totalSeconds, intervalId: null, running: false };
+      // After a page refresh: a paused timer keeps its time left; a running one
+      // resumes (started below, once its controls exist)
+      const saved = _edTimerKey(idx) ? cwocRestoreTimerState(_edTimerKey(idx)) : null;
+      if (saved) {
+        window._timerRuntime[idx].remaining = saved.remaining;
+        window._timerRuntime[idx]._resumeOnRender = saved.running;
+      }
     }
     const rt = window._timerRuntime[idx];
 
     const wrap = document.createElement("div");
-    wrap.style.cssText = "border:1px solid #e0d4b5;border-radius:4px;padding:0.4em 0.6em;margin-bottom:0.4em;";
+    wrap.style.cssText = "border:1px solid #e8c872;border-radius:6px;padding:0.4em 0.6em;margin-bottom:0.5em;"; // light gold border, like alarm cards
 
     // Name row (always visible)
     const nameRow = document.createElement("div");
     nameRow.style.cssText = "display:flex;align-items:center;gap:0.4em;margin-bottom:0.3em;";
+    nameRow.className = "cwoc-alert-top-row"; // same-height controls (shared-alerts.css)
     const nameInput = document.createElement("input");
     nameInput.type = "text"; nameInput.value = timer.name || ""; nameInput.placeholder = "Timer name";
     nameInput.style.cssText = "flex:1;min-width:80px;font-size:0.9em;padding:2px 4px;";
@@ -1448,14 +1468,17 @@ function renderTimersContainer() {
     const delBtn = document.createElement("button");
     delBtn.type = "button"; delBtn.textContent = "❌"; delBtn.style.cssText = "padding:1px 5px;";
     delBtn.onclick = () => deleteTimerItem(idx);
-    nameRow.appendChild(nameInput);
-    nameRow.appendChild(loopLbl);
-    nameRow.appendChild(delBtn);
-    wrap.appendChild(nameRow);
-    wrap.appendChild(cwocBuildAlertSoundRow('timer', timer.sound, function(soundId) {
+    // This timer's own sound: 🔊 button in the name row, picker panel below it
+    const soundToggle = cwocBuildSoundToggle('timer', timer.sound, function(soundId) {
       window._alertsData.timers[idx].sound = soundId;
       setSaveButtonUnsaved();
-    }));
+    });
+    nameRow.appendChild(nameInput);
+    nameRow.appendChild(loopLbl);
+    nameRow.appendChild(soundToggle.button);
+    nameRow.appendChild(delBtn);
+    wrap.appendChild(nameRow);
+    wrap.appendChild(soundToggle.panel);
 
     // Shared display area
     const displayArea = document.createElement("div");
@@ -1514,6 +1537,7 @@ function renderTimersContainer() {
       if (rt.running) {
         clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
         startStopBtn.textContent = "▶ Start";
+        _edSaveTimerState(idx, { remaining: rt.remaining });
       } else {
         _showInputMode();
       }
@@ -1547,6 +1571,7 @@ function renderTimersContainer() {
       if (rt.running) {
         clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
         startStopBtn.textContent = "▶ Start";
+        _edSaveTimerState(idx, { remaining: rt.remaining });
         // Keep bar visible, frozen — click bar to edit
         // Cancel server-side timer tracking
         var _pauseChitId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
@@ -1557,6 +1582,7 @@ function renderTimersContainer() {
       } else {
         if (rt.remaining <= 0) rt.remaining = window._alertsData.timers[idx].totalSeconds;
         _showCountdownMode();
+        _edSaveTimerState(idx, { running: true, endTs: Date.now() + rt.remaining * 1000 });
         // Register with server for Ntfy notification when timer expires
         var _startChitId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
         if (_startChitId) {
@@ -1584,6 +1610,7 @@ function renderTimersContainer() {
             clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
             startStopBtn.textContent = "▶ Start";
             rt.remaining = 0;
+            _edSaveTimerState(idx, null);
             // Use shared audio so dismiss stops the right one
             _sharedPlayTimer(window._alertsData.timers[idx].sound);
             barFill.style.width = '100%';
@@ -1619,6 +1646,7 @@ function renderTimersContainer() {
       startStopBtn.textContent = "▶ Start";
       _showInputMode();
       _updateBar();
+      _edSaveTimerState(idx, null);
       // Cancel server-side timer tracking
       var _resetChitId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
       if (_resetChitId) {
@@ -1631,12 +1659,38 @@ function renderTimersContainer() {
     controls.appendChild(resetBtn);
     wrap.appendChild(controls);
     c.appendChild(wrap);
+    // Resume a timer that was running before the page was refreshed
+    if (rt._resumeOnRender) {
+      rt._resumeOnRender = false;
+      startStopBtn.click();
+    }
   });
+}
+
+// ── Chit timer state that survives a page refresh ────────────────────────────
+// Stored by the shared timer store (shared-alarms.js) under "chit:{chitId}:{index}".
+// Unsaved new chits have no id yet, so their timers aren't kept.
+function _edTimerKey(idx) {
+  const chitId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
+  return chitId ? 'chit:' + chitId + ':' + idx : null;
+}
+
+function _edSaveTimerState(idx, state) {
+  const key = _edTimerKey(idx);
+  if (key) cwocSaveTimerState(key, state);
 }
 
 function deleteTimerItem(idx) {
   const rt = window._timerRuntime[idx];
   if (rt && rt.intervalId) clearInterval(rt.intervalId);
+  // Saved states are keyed by position: drop this one and shift the later ones down
+  if (_edTimerKey(0)) {
+    const count = window._alertsData.timers.length;
+    for (let i = idx; i < count; i++) {
+      const next = i + 1 < count ? cwocLoadTimerStates()[_edTimerKey(i + 1)] : null;
+      cwocSaveTimerState(_edTimerKey(i), next || null);
+    }
+  }
   window._alertsData.timers.splice(idx, 1);
   const newRt = {};
   Object.keys(window._timerRuntime).forEach((k) => {

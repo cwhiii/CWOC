@@ -170,6 +170,14 @@ function buildTagTree(flatTags) {
         };
         nodeMap[pathSoFar] = node;
         currentLevel.push(node);
+      } else if (i === parts.length - 1) {
+        // The node was first created as an ancestor of a longer path ("one/two"
+        // seen before "one"); fill in the real tag's data now that it's reached.
+        const existing = nodeMap[pathSoFar];
+        existing.id = tag.id || pathSoFar;
+        existing.color = tag.color;
+        existing.fontColor = tag.fontColor || null;
+        existing.favorite = !!tag.favorite;
       }
       currentLevel = nodeMap[pathSoFar].children;
     });

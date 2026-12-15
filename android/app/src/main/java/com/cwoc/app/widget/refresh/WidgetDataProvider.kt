@@ -104,7 +104,8 @@ object WidgetDataProvider {
                         time = if (chit.allDay) "All day" else time
                     )
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getTodayCalendarChits", e)
             emptyList()
         } finally {
             db.close()
@@ -131,7 +132,8 @@ object WidgetDataProvider {
                         dueDate = due
                     )
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getUpcomingTasks", e)
             emptyList()
         } finally {
             db.close()
@@ -176,7 +178,8 @@ object WidgetDataProvider {
                         priority = chit.priority
                     )
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getOmniViewChits", e)
             emptyList()
         } finally {
             db.close()
@@ -197,7 +200,8 @@ object WidgetDataProvider {
             val checklistJson = chit.checklist
             if (checklistJson.isNullOrBlank() || checklistJson == "[]") return emptyList()
             parseChecklistJson(checklistJson).filter { !it.checked }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getChecklistItems", e)
             emptyList()
         } finally {
             db.close()
@@ -222,7 +226,8 @@ object WidgetDataProvider {
                         title = chit.title
                     )
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getChecklistChits", e)
             emptyList()
         } finally {
             db.close()
@@ -258,7 +263,8 @@ object WidgetDataProvider {
             )
             db.chitDao().upsert(updatedChit)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "toggleChecklistItem", e)
             false
         } finally {
             db.close()
@@ -299,7 +305,8 @@ object WidgetDataProvider {
             alarmItems
                 .sortedBy { it.triggerTime }
                 .take(limit.coerceAtMost(3))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getUpcomingAlarms", e)
             emptyList()
         } finally {
             db.close()
@@ -348,7 +355,8 @@ object WidgetDataProvider {
                 progressPercent = progressPercent,
                 hstColor = hstColor
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getProjectProgress", e)
             null
         } finally {
             db.close()
@@ -369,11 +377,116 @@ object WidgetDataProvider {
                         title = chit.title
                     )
                 }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getProjectChits", e)
             emptyList()
         } finally {
             db.close()
         }
+    }
+
+    // ─── Geocoding (Weather widget config) ───────────────────────────────────
+
+    /**
+     * Reads the server URL and device token from the app's encrypted prefs
+     * (the same "cwoc_secure_prefs" file AuthRepository writes at login).
+     * Returns null if either is missing.
+     */
+    fun getServerAuth(context: Context): Pair<String, String>? {
+        return try {
+            val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
+            val prefs = EncryptedSharedPreferences.create(
+                "cwoc_secure_prefs",
+                masterKeyAlias,
+                context.applicationContext,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+            val serverUrl = prefs.getString("server_url", null)?.trimEnd('/')
+            val token = prefs.getString("device_token", null)
+            WidgetLog.log(context, "Geocode", "getServerAuth serverUrl=$serverUrl tokenPresent=${!token.isNullOrBlank()}")
+            if (serverUrl.isNullOrBlank() || token.isNullOrBlank()) null else Pair(serverUrl, token)
+        } catch (e: Exception) {
+            WidgetLog.error(context, "Geocode", "getServerAuth", e)
+            null
+        }
+    }
+
+    /**
+     * Builds the progressive fallback query list for an address, matching the web's
+     * _geocodeAddress() in shared-geocoding.js: full address → no zip → periods as commas
+     * → drop first comma part → last two comma parts → "City, ST ZIP" → "City, ST".
+     * Deduplicated case-insensitively, original order preserved.
+     */
+    fun buildGeocodeQueries(address: String): List<String> {
+        val queries = mutableListOf(address)
+        val noZip = address.replace(Regex("""\s*\d{5}(-\d{4})?\s*$"""), "").trim()
+        if (noZip.isNotEmpty() && noZip != address) queries.add(noZip)
+        val normalized = address.replace(Regex("""\.\s+"""), ", ")
+        if (normalized != address) queries.add(normalized)
+        val parts = normalized.split(",")
+        if (parts.size >= 2) queries.add(parts.drop(1).joinToString(",").trim())
+        if (parts.size >= 3) queries.add(parts.takeLast(2).joinToString(",").trim())
+        Regex("""([A-Za-z\s]+),?\s+([A-Z]{2})\s*(\d{5})?""").find(address)?.let { m ->
+            val cityState = m.groupValues[1].trim() + ", " + m.groupValues[2]
+            if (m.groupValues[3].isNotEmpty()) queries.add(cityState + " " + m.groupValues[3])
+            queries.add(cityState)
+        }
+        val seen = mutableSetOf<String>()
+        return queries.filter { q ->
+            val key = q.lowercase().trim()
+            key.isNotEmpty() && seen.add(key)
+        }
+    }
+
+    /**
+     * Geocodes [address] through the server's /api/geocode proxy, trying each
+     * progressive fallback query until one returns a result. Blocking — call off the main thread.
+     * Returns (lat, lon) or null if nothing matched or the server couldn't be reached.
+     */
+    fun geocodeAddress(context: Context, address: String): Pair<Double, Double>? {
+        val auth = getServerAuth(context)
+        if (auth == null) {
+            WidgetLog.log(context, "Geocode", "geocodeAddress('$address') aborted: no server URL or device token", "error")
+            return null
+        }
+        val (serverUrl, token) = auth
+        val queries = buildGeocodeQueries(address)
+        WidgetLog.log(context, "Geocode", "geocodeAddress('$address') trying ${queries.size} queries: $queries")
+        for ((index, query) in queries.withIndex()) {
+            try {
+                val url = URL("$serverUrl/api/geocode?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
+                val connection = url.openConnection() as HttpURLConnection
+                connection.connectTimeout = 10000
+                connection.readTimeout = 15000
+                connection.requestMethod = "GET"
+                connection.setRequestProperty("User-Agent", "CWOC-Android-Widget/1.0")
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                val code = connection.responseCode
+                if (code != 200) {
+                    val errBody = try { connection.errorStream?.bufferedReader()?.readText() } catch (_: Exception) { null }
+                    WidgetLog.log(context, "Geocode", "query ${index + 1} '$query' → HTTP $code body=$errBody", "warn")
+                    connection.disconnect()
+                    continue
+                }
+                val body = connection.inputStream.bufferedReader().readText()
+                connection.disconnect()
+                val results = JSONObject(body).optJSONArray("results")
+                if (results == null || results.length() == 0) {
+                    WidgetLog.log(context, "Geocode", "query ${index + 1} '$query' → no results")
+                    continue
+                }
+                val first = results.getJSONObject(0)
+                val lat = first.getDouble("lat")
+                val lon = first.getDouble("lon")
+                WidgetLog.log(context, "Geocode", "query ${index + 1} '$query' → lat=$lat lon=$lon")
+                return Pair(lat, lon)
+            } catch (e: Exception) {
+                WidgetLog.error(context, "Geocode", "query ${index + 1} '$query'", e)
+            }
+        }
+        WidgetLog.log(context, "Geocode", "geocodeAddress('$address') failed: no query matched", "warn")
+        return null
     }
 
     // ─── Weather Widget ──────────────────────────────────────────────────────
@@ -436,7 +549,8 @@ object WidgetDataProvider {
                 lastUpdated = now,
                 isStale = false
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getWeatherData", e)
             null
         }
     }
@@ -478,7 +592,8 @@ object WidgetDataProvider {
             }
 
             dayCounts
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "getWeeklyCounts", e)
             emptyList()
         } finally {
             db.close()
@@ -502,7 +617,8 @@ object WidgetDataProvider {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
             !prefs.getString("device_token", null).isNullOrBlank()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            WidgetLog.error(context, "DataProvider", "isLoggedIn", e)
             false
         }
     }

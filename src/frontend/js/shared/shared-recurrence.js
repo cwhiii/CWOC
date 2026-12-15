@@ -35,6 +35,24 @@ function _parseNaiveDatetime(isoStr) {
 }
 
 /**
+ * Parse a stored datetime into wall-clock components in a given timezone.
+ * The editor saves instants as UTC ISO strings ("...Z"), so a string carrying
+ * a Z or numeric offset is converted to wall-clock time in tzName. A naive
+ * string is already wall-clock and is parsed as-is.
+ * @param {string} isoStr - stored datetime
+ * @param {string} tzName - IANA timezone to express the wall-clock in
+ * @returns {{year:number, month:number, day:number, hour:number, minute:number, second:number}|null}
+ */
+function _parseStoredDatetime(isoStr, tzName) {
+  if (!isoStr) return null;
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(isoStr)) {
+    var ms = Date.parse(isoStr);
+    if (isNaN(ms)) return null;
+    return _utcMsToWallClock(ms, tzName);
+  }
+  return _parseNaiveDatetime(isoStr);
+}
+/**
  * Convert a naive wall-clock datetime (components) in a given timezone to a UTC millisecond timestamp.
  * Handles DST gaps by shifting forward to the first valid instant.
  * Handles DST ambiguity (fall-back) by selecting the first occurrence (fold=0, earlier UTC).
@@ -283,13 +301,13 @@ function expandRecurrence(chit, rangeStart, rangeEnd, currentTz) {
 
   // Parse the base datetime from the chit's stored value
   var baseIso = chit.start_datetime || chit.due_datetime || chit.point_in_time;
-  var baseParts = _parseNaiveDatetime(baseIso);
+  var baseParts = _parseStoredDatetime(baseIso, expansionTz);
   if (!baseParts) return [chit];
 
   // Compute duration in milliseconds (for generating end times)
   var durationMs = 0;
   if (!info.isAllDay && chit.start_datetime && chit.end_datetime) {
-    var endParts = _parseNaiveDatetime(chit.end_datetime);
+    var endParts = _parseStoredDatetime(chit.end_datetime, expansionTz);
     if (endParts) {
       var startUtcMs = _wallClockToUtcMs(baseParts, expansionTz);
       var endUtcMs = _wallClockToUtcMs(endParts, expansionTz);

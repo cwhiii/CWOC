@@ -3,6 +3,8 @@ package com.cwoc.app.ui.screens.alerts
 import androidx.compose.foundation.clickable
 import com.cwoc.app.sound.SoundCategory
 import com.cwoc.app.ui.components.SoundPicker
+import androidx.compose.ui.focus.focusRequester
+import com.cwoc.app.ui.components.SoundToggleButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +63,9 @@ import com.cwoc.app.ui.theme.CwocInputDefaults
 fun IndependentTimerCard(
     alert: StandaloneAlertEntity,
     viewModel: AlertsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Odd position in its section: use the alternate (darker) shade */
+    alternate: Boolean = false
 ) {
     // Parse data JSON to get totalSeconds and loop
     val gson = remember { Gson() }
@@ -127,74 +131,62 @@ fun IndependentTimerCard(
     val isRunning = timerState.isRunning
     val isDone = timerState.isDone
 
+    val focusDurationForId by viewModel.focusDurationForId.collectAsState()
+    // This timer's sound picker is hidden behind the 🔊 button
+    var soundOpen by remember { mutableStateOf(false) }
     // Should we show duration inputs?
     val showDurationInputs = isStopped || (isPaused && showDurationInputsWhilePaused)
 
+    // Darker parchment + one border; no outer padding (the board sets the spacing)
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = com.cwoc.app.ui.components.AlertCardColors.background(alternate),
+            contentColor = com.cwoc.app.ui.components.AlertCardColors.Content
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, com.cwoc.app.ui.components.AlertCardColors.Border),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            // Top row: name field, loop checkbox, delete button
+            // Top row: name · 🔁 loop · 🔊 sound · ❌ delete — all at the control height
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Editable name
-                OutlinedTextField(
+                com.cwoc.app.ui.components.AlertNameField(
                     value = nameText,
                     onValueChange = { nameText = it },
-                    placeholder = { Text("Timer name") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { focusState ->
-                            if (!focusState.isFocused && nameText != (alert.name ?: "")) {
-                                saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
-                            }
-                        },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    colors = CwocInputDefaults.outlinedColors()
+                    placeholder = "Timer name",
+                    onCommit = { committed ->
+                        if (committed != (alert.name ?: "")) {
+                            saveTimer(viewModel, alert.id, committed, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
                 )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Loop checkbox
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable {
+                com.cwoc.app.ui.components.AlertLoopToggle(
+                    checked = loopChecked,
+                    onToggle = {
                         loopChecked = !loopChecked
                         runtime.loop = loopChecked
                         saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
                     }
-                ) {
-                    Checkbox(
-                        checked = loopChecked,
-                        onCheckedChange = { checked ->
-                            loopChecked = checked
-                            runtime.loop = checked
-                            saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, dataMap)
-                        }
-                    )
-                    Text("🔁", fontSize = 16.sp)
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                // Delete button
-                TextButton(onClick = { viewModel.deleteStandaloneAlert(alert.id) }) {
-                    Text("❌", fontSize = 16.sp)
-                }
+                )
+                // Sound: grey = default, colored = this timer has its own sound
+                SoundToggleButton(
+                    soundId = dataMap["sound"] as? String,
+                    open = soundOpen,
+                    onToggle = { soundOpen = !soundOpen }
+                )
+                com.cwoc.app.ui.components.AlertDeleteButton(onClick = { viewModel.deleteStandaloneAlert(alert.id) })
             }
-
-            // Sound (sound library, category "timer"); saved with the rest of the timer record
-            SoundPicker(
+            // Sound picker (while open; category "timer"), saved with the rest of the timer record
+            if (soundOpen) SoundPicker(
                 category = SoundCategory.TIMER,
                 soundId = dataMap["sound"] as? String,
                 onSoundChange = { newSound ->
@@ -202,7 +194,7 @@ fun IndependentTimerCard(
                     if (newSound.isNullOrBlank()) withSound.remove("sound") else withSound["sound"] = newSound
                     saveTimer(viewModel, alert.id, nameText, runtime.state.value.totalMs / 1000, loopChecked, withSound)
                 },
-                label = "Sound"
+                label = null
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -211,6 +203,9 @@ fun IndependentTimerCard(
             if (showDurationInputs) {
                 DurationInputRow(
                     timerState = timerState,
+                    // Just created with the + button: focus HH (opens the number keyboard)
+                    focusOnShow = focusDurationForId == alert.id,
+                    onFocused = { viewModel.consumeFocusDuration() },
                     onDurationChanged = { h, m, s ->
                         runtime.setDuration(h, m, s)
                         // Save to server
@@ -291,8 +286,22 @@ fun IndependentTimerCard(
 @Composable
 private fun DurationInputRow(
     timerState: TimerState,
+    focusOnShow: Boolean = false,
+    onFocused: () -> Unit = {},
     onDurationChanged: (Int, Int, Int) -> Unit
 ) {
+    val hoursFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(focusOnShow) {
+        if (focusOnShow) {
+            try {
+                // Focusing the field brings up the number keyboard
+                hoursFocus.requestFocus()
+            } catch (e: IllegalStateException) {
+                android.util.Log.e("CWOC_ALERTS", "Could not focus new timer duration: ${e.message}", e)
+            }
+            onFocused()
+        }
+    }
     // Derive initial values from timerState.totalMs
     val totalSec = timerState.totalMs / 1000L
     var hours by remember(totalSec) { mutableStateOf(((totalSec / 3600)).toInt().toString()) }
@@ -315,7 +324,9 @@ private fun DurationInputRow(
             label = { Text("HH") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
-            modifier = Modifier.width(70.dp),
+            modifier = Modifier
+                .width(70.dp)
+                .focusRequester(hoursFocus),
             textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Center),
             colors = CwocInputDefaults.outlinedColors()
         )

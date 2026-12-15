@@ -263,24 +263,27 @@ class WeatherViewModel @Inject constructor(
      * Uses isRefreshing for the pull-to-refresh indicator.
      */
     fun refresh() {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            _error.value = null
-            try {
-                val serverResponse = weatherRepository.refreshFromServer()
-                if (serverResponse != null) {
-                    _forecasts.value = mapResponseToForecasts(serverResponse)
-                    _error.value = null
-                } else if (_forecasts.value.isEmpty()) {
-                    _error.value = "Unable to load weather"
-                }
-            } catch (e: Exception) {
-                if (_forecasts.value.isEmpty()) {
-                    _error.value = "Network error: ${e.message ?: "Unable to reach server"}"
-                }
-            } finally {
-                _isRefreshing.value = false
+        viewModelScope.launch { refreshNow() }
+    }
+
+    /** Suspending form of [refresh] so pull-to-refresh can wait for completion. */
+    suspend fun refreshNow() {
+        _isRefreshing.value = true
+        _error.value = null
+        try {
+            val serverResponse = weatherRepository.refreshFromServer()
+            if (serverResponse != null) {
+                _forecasts.value = mapResponseToForecasts(serverResponse)
+                _error.value = null
+            } else if (_forecasts.value.isEmpty()) {
+                _error.value = "Unable to load weather"
             }
+        } catch (e: Exception) {
+            if (_forecasts.value.isEmpty()) {
+                _error.value = "Network error: ${e.message ?: "Unable to reach server"}"
+            }
+        } finally {
+            _isRefreshing.value = false
         }
     }
 

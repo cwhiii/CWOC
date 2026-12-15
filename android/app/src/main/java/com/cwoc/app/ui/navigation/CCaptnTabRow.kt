@@ -136,80 +136,43 @@ fun CCaptnTabRow(
 }
 
 /**
- * Parses the view_order setting and returns an ordered list of visible CCaptnTab entries.
+ * Parses the view_order setting and returns the ordered list of visible CCaptnTab entries.
  * Supports both comma-separated format and JSON array format.
- * Falls back to all tabs in default order if parsing fails.
  *
- * Rules enforced:
- * - Omni is always first (fixed, locked)
- * - Notes and Notebook are mutually exclusive (if both present, Notes wins)
- * - Search is NOT included here (it's pinned at the bottom of the ViewsPanel separately)
+ * Which tabs show and their order come entirely from the setting. When no setting exists, the
+ * default order is the same as the Settings page default. An empty array means every view is
+ * hidden. Only exception: Omni is always first. Search is not part of the setting, so it is
+ * appended last unless the setting lists it.
  */
 fun getOrderedVisibleTabs(viewOrder: String?): List<CCaptnTab> {
-    val rawResult = if (viewOrder.isNullOrBlank()) {
-        // Default order when no setting exists
-        listOf(
-            CCaptnTab.Calendar, CCaptnTab.Checklists, CCaptnTab.Alarms,
-            CCaptnTab.Projects, CCaptnTab.Tasks, CCaptnTab.Notes,
-            CCaptnTab.Email, CCaptnTab.Indicators
-        )
+    val ids: List<String> = if (viewOrder.isNullOrBlank()) {
+        listOf("Calendar", "Checklists", "Tasks", "Projects", "Notes", "Email", "Indicators", "Alarms")
     } else if (viewOrder.trimStart().startsWith("[")) {
-        // Try JSON array format: [{"id":"Calendar","visible":true,"position":0}, ...]
-        // Also supports simple string array: ["Calendar","Checklists",...]
+        // JSON array: [{"id":"Calendar","visible":true},...] or ["Calendar","Checklists",...]
         try {
             val jsonArray = JSONArray(viewOrder)
-            val result = mutableListOf<CCaptnTab>()
+            val result = mutableListOf<String>()
             for (i in 0 until jsonArray.length()) {
-                // Try as object first, then as plain string
                 val id = try {
                     val obj = jsonArray.getJSONObject(i)
-                    val visible = obj.optBoolean("visible", true)
-                    if (!visible) null else obj.getString("id")
+                    if (!obj.optBoolean("visible", true)) null else obj.getString("id")
                 } catch (_: Exception) {
                     jsonArray.optString(i, null)
                 }
-                if (id != null) {
-                    val tab = CCaptnTab.entries.find { it.name == id }
-                    if (tab != null) {
-                        result.add(tab)
-                    }
-                }
+                if (id != null) result.add(id)
             }
-            result.ifEmpty { CCaptnTab.entries.toList() }
+            result
         } catch (_: Exception) {
-            CCaptnTab.entries.toList()
+            emptyList()
         }
     } else {
-        // Comma-separated format: "Calendar,Checklists,Alarms,Projects,Tasks,Notes"
-        val ids = viewOrder.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val result = mutableListOf<CCaptnTab>()
-        for (id in ids) {
-            val tab = CCaptnTab.entries.find { it.name == id }
-            if (tab != null) {
-                result.add(tab)
-            }
-        }
-        result.ifEmpty { CCaptnTab.entries.toList() }
+        viewOrder.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
-
-    // Enforce rules:
-    // 1. Omni always first
-    val withoutOmni = rawResult.filter { it != CCaptnTab.Omni && it != CCaptnTab.Search }
+    val tabs = ids.mapNotNull { id -> CCaptnTab.entries.find { it.name == id } }
+        .filter { it != CCaptnTab.Omni }
+        .distinct()
     val finalList = mutableListOf(CCaptnTab.Omni)
-
-    // 2. Notes/Notebook mutual exclusion — if both present, Notes wins (Notebook hidden)
-    val hasNotes = withoutOmni.any { it == CCaptnTab.Notes }
-    val hasNotebook = withoutOmni.any { it == CCaptnTab.Notebook }
-    val filtered = if (hasNotes && hasNotebook) {
-        withoutOmni.filter { it != CCaptnTab.Notebook }
-    } else {
-        withoutOmni
-    }
-
-    finalList.addAll(filtered)
-
-    // 3. Search always last
-    finalList.add(CCaptnTab.Search)
-
+    finalList.addAll(tabs)
+    if (CCaptnTab.Search !in tabs) finalList.add(CCaptnTab.Search)
     return finalList
 }

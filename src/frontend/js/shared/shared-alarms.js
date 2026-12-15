@@ -85,6 +85,55 @@ function cwocStopAllAlertSounds() {
   cwocSoundStopAll();
 }
 
+// ── Alarm diagnostics → server client log ────────────────────────────────────
+// Every alarm step (due, shown, dismissed, closed remotely, relayed, data
+// changes) goes to the browser console AND to /api/client-log (source
+// "web-alarms"), so fetch-logs.sh shows what every tab on every computer did.
+// Each line starts with the tab's id, role, visibility and connection state.
+function _cwocAlarmTabTag() {
+  var ts = window._cwocTabSync || {};
+  var ws = window._cwocSyncWs;
+  var wsState = ws ? ['connecting', 'open', 'closing', 'closed'][ws.readyState] : 'none';
+  return 'tab=' + (ts.tabId || '?') + ' ' + (ts.isLeader ? 'LEADER' : 'follower')
+    + ' ' + (document.hidden ? 'hidden' : 'visible') + ' ws=' + wsState
+    + ' page=' + location.host + location.pathname;
+}
+
+/** Log an alarm event to the console and the server client log. */
+function cwocAlarmLog(message, level) {
+  var line = _cwocAlarmTabTag() + ' | ' + message;
+  if (level === 'error') console.error('[AlarmDiag] ' + line); else console.log('[AlarmDiag] ' + line);
+  try {
+    fetch('/api/client-log', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ message: line, level: level || 'info', source: 'web-alarms', timestamp: new Date().toISOString() })
+    }).catch(function(e) { console.error('[AlarmDiag] client-log post failed:', e && e.message); });
+  } catch (e) { console.error('[AlarmDiag] client-log post failed:', e && e.message); }
+}
+
+/** Log this tab's enabled alarm times whenever they change (what the checker will ring). */
+var _cwocLastAlarmListSig = null;
+function _cwocLogAlarmListIfChanged() {
+  var parts = [];
+  (window._sharedIndependentAlerts || []).forEach(function(ia) {
+    var ad = ia.data || ia;
+    if (ad._type === 'alarm' && ad.enabled && ad.time) parts.push('ia:' + (ad.name || ia.id.slice(0, 8)) + '@' + ad.time + (ad.ephemeral ? '[eph]' : ''));
+  });
+  (window._sharedChits || []).forEach(function(c) {
+    (Array.isArray(c.alerts) ? c.alerts : []).forEach(function(a) {
+      if (a && a._type === 'alarm' && a.enabled && a.time) parts.push('chit:' + (c.title || c.id.slice(0, 8)) + '@' + a.time + (a.ephemeral ? '[eph]' : ''));
+    });
+  });
+  var sig = parts.sort().join(', ');
+  if (sig === _cwocLastAlarmListSig) return;
+  _cwocLastAlarmListSig = sig;
+  cwocAlarmLog('alarms this tab will check: ' + (sig || '(none)'));
+}
+
+document.addEventListener('visibilitychange', function() {
+  cwocAlarmLog('visibility changed; open alerts=' + document.querySelectorAll('[data-cwoc-alert]').length);
+});
+
 function _cwocRemoveAlertOverlay(ov) {
   if (ov._blockKeys) document.removeEventListener('keydown', ov._blockKeys, true);
   ov.remove();
@@ -97,7 +146,7 @@ function _cwocAfterAlertsClosed(closed, why) {
     document.body.style.overflow = '';
     document.body.style.touchAction = '';
   }
-  console.log('[AlertSync] Closed ' + closed + ' alert(s): ' + why);
+  cwocAlarmLog('closed ' + closed + ' alert(s): ' + why);
 }
 
 /** Close open alerts matching any of the given keys (live dismiss/snooze message). */
@@ -136,10 +185,22 @@ function cwocReconcileOpenAlerts(states) {
   return closed;
 }
 
-function _sharedPersistDismiss(key) {
+/**
+ * Persist a dismiss. opts.keepAlarm: the dismiss only cancels a snooze because the
+ * alarm was switched off, so the server must not remove an Ephemeral Alarm.
+ */
+function _sharedPersistDismiss(key, opts) {
   window._sharedAlarmTriggered.add(key);
+  var body = { alert_key: key, state: 'dismissed' };
+  if (opts && opts.keepAlarm) body.keep_alarm = true;
   fetch('/api/alert-state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ alert_key: key, state: 'dismissed' }) }).catch(function() {});
+    body: JSON.stringify(body) })
+    .then(function(r) {
+      if (!r.ok) { console.error('[Alarms] Persist dismiss failed: HTTP ' + r.status + ' for key ' + key); return null; }
+      return r.json();
+    })
+    .then(function(res) { if (res && res.ephemeral_removed) console.log('[Ephemeral] Server removed ' + res.ephemeral_removed + ' (key ' + key + ')'); })
+    .catch(function(err) { console.error('[Alarms] Persist dismiss failed for key ' + key + ':', err); });
 }
 function _sharedPersistSnooze(key, untilTs) {
   window._sharedSnoozeRegistry[key] = untilTs;
@@ -157,6 +218,32 @@ function _sharedLoadAlertStates() {
     cwocReconcileOpenAlerts(states);
   }).catch(function(e) { console.error('[AlertSync] Failed to load alert states:', e); });
 }
+
+// ── Fast poll while an alert modal is open ──
+// WebSocket delivery can lag or be absent (hidden tab, reconnect backoff), so
+// while any alert overlay is on screen we ask the server once a second whether
+// it was dismissed/snoozed elsewhere. Does nothing (no network) when no alert is open.
+var _cwocAlertPollInFlight = false;
+var _cwocAlertPollTicks = 0;
+function _cwocAlertPollTick() {
+  if (!document.querySelector('[data-cwoc-alert]')) { _cwocAlertPollTicks = 0; return; }
+  if (_cwocAlertPollInFlight) return;
+  _cwocAlertPollInFlight = true;
+  _cwocAlertPollTicks++;
+  fetch('/api/alert-state', { cache: 'no-store' }).then(function(r) {
+    if (!r.ok) { console.error('[AlertPoll] GET /api/alert-state failed: status=' + r.status); return null; }
+    return r.json();
+  }).then(function(states) {
+    if (!states) return;
+    var closed = cwocReconcileOpenAlerts(states);
+    if (closed || _cwocAlertPollTicks % 10 === 1) {
+      console.log('[AlertPoll] tick=' + _cwocAlertPollTicks + ' states=' + states.length + ' closed=' + closed);
+    }
+  }).catch(function(e) {
+    console.error('[AlertPoll] poll error:', e && e.message, e && e.stack);
+  }).then(function() { _cwocAlertPollInFlight = false; });
+}
+setInterval(_cwocAlertPollTick, 1000);
 
 // ── Fetch data ──
 function _sharedFetchData() {
@@ -177,7 +264,7 @@ function _sharedFetchData() {
   if (!skipChitFetch) {
     // Always fetch fresh from API too (covers non-dashboard pages and stale data)
     fetch('/api/chits').then(function(r) { return r.json(); }).then(function(data) {
-      if (Array.isArray(data) && data.length > 0) window._sharedChits = data;
+      if (Array.isArray(data) && data.length > 0) { window._sharedChits = data; _cwocLogAlarmListIfChanged(); }
     }).catch(function() {});
   }
 
@@ -185,42 +272,186 @@ function _sharedFetchData() {
     window._sharedIndependentAlerts = _independentAlerts;
   }
   fetch('/api/standalone-alerts').then(function(r) { return r.json(); }).then(function(data) {
-    if (Array.isArray(data)) window._sharedIndependentAlerts = data;
-  }).catch(function() {});
+    // Skip alerts deleted during an undo window (main-views-alarms.js)
+    var pending = window._cwocPendingAlertDeletes || {};
+    if (Array.isArray(data)) {
+      window._sharedIndependentAlerts = data.filter(function(a) { return !pending[a.id]; });
+      _cwocLogAlarmListIfChanged();
+    }
+  }).catch(function(e) { console.error('[Alarms] Failed to fetch independent alerts:', e); });
 }
 
-// ── Sound row used by every alert editor (alarm card, timer card, notification row) ──
+// ── Per-alert sound button (alarm card, timer card, notification row, quick alerts) ──
 /**
- * "🔊 Sound" label + the shared sound picker, for one alert.
+ * A 🔊 button plus a hidden panel holding the shared sound picker. The button
+ * is greyed out while the alert uses its default sound and colored once it has
+ * its own sound; clicking it shows the picker, clicking again hides it.
  * @param {string} category - alarm | timer | notification
  * @param {string} value - the alert's current sound id ('' = default)
  * @param {function} onChange - called with the new sound id
+ * @returns {{button: HTMLButtonElement, panel: HTMLDivElement}}
+ */
+function cwocBuildSoundToggle(category, value, onChange) {
+  var current = (value && value !== 'default') ? value : '';
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'cwoc-sound-toggle-btn';
+  button.textContent = '\uD83D\uDD0A';
+  button.setAttribute('aria-expanded', 'false');
+  var panel = document.createElement('div');
+  panel.className = 'cwoc-sound-panel';
+  panel.hidden = true;
+
+  function paint() {
+    var custom = !!current;
+    button.classList.toggle('cwoc-sound-custom', custom);
+    var found = custom && typeof cwocSoundsFind === 'function' ? cwocSoundsFind(current) : null;
+    var label = custom
+      ? (found ? found.name : 'custom sound')
+      : 'default (' + (typeof cwocSoundDefaultName === 'function' ? cwocSoundDefaultName(category) : 'default') + ')';
+    button.title = 'Sound: ' + label;
+    button.setAttribute('aria-label', 'Sound: ' + label);
+  }
+
+  panel.appendChild(cwocBuildSoundPicker({
+    category: category,
+    value: current,
+    ariaLabel: 'Alert sound',
+    onChange: function(soundId) {
+      current = (soundId && soundId !== 'default') ? soundId : '';
+      paint();
+      if (onChange) onChange(soundId);
+    }
+  }));
+
+  button.addEventListener('click', function() {
+    panel.hidden = !panel.hidden;
+    button.setAttribute('aria-expanded', String(!panel.hidden));
+    button.classList.toggle('cwoc-sound-open', !panel.hidden);
+  });
+  // Library names load asynchronously — refresh the tooltip once they arrive
+  window.addEventListener('cwoc-sounds-updated', function onLib() {
+    if (!button.isConnected && button._wasConnected) { window.removeEventListener('cwoc-sounds-updated', onLib); return; }
+    if (button.isConnected) button._wasConnected = true;
+    paint();
+  });
+  paint();
+  return { button: button, panel: panel };
+}
+
+/**
+ * The sound button and its panel in one wrapping row, for places that don't
+ * place the button themselves (notification rows, quick alert forms).
  * @param {boolean} [dimmed] - fade the row (disabled alert)
  */
 function cwocBuildAlertSoundRow(category, value, onChange, dimmed) {
   var row = document.createElement('div');
   row.className = 'cwoc-alert-sound-row';
   if (dimmed) row.classList.add('cwoc-alert-sound-dimmed');
-  var lbl = document.createElement('label');
-  lbl.className = 'cwoc-alert-sound-label';
-  lbl.textContent = '\uD83D\uDD0A Sound';
-  row.appendChild(lbl);
-  row.appendChild(cwocBuildSoundPicker({ category: category, value: value || '', onChange: onChange, ariaLabel: 'Alert sound' }));
+  var toggle = cwocBuildSoundToggle(category, value, onChange);
+  row.appendChild(toggle.button);
+  row.appendChild(toggle.panel);
   return row;
 }
+
+/**
+ * Focus a (new) alarm card's time box and open its time picker — clicking the
+ * box is what opens the picker (see cwocBuildAlarmCard). Used right after the
+ * + button creates an alarm, on the independent board and in the chit editor.
+ */
+function cwocOpenAlarmTimePicker(card) {
+  var timeInput = card ? card.querySelector('.cwoc-alarm-time') : null;
+  if (!timeInput) {
+    console.error('[Alarms] New alarm card has no time box to open', { card: card });
+    return;
+  }
+  timeInput.focus();
+  timeInput.click();
+}
+
+/**
+ * Focus a (new) timer's duration input (the HH box) and select it, so the
+ * duration can be typed right away (on phones this opens the number keyboard).
+ * Uses the last match in [scope] — a new editor timer is the last card.
+ */
+function cwocFocusTimerDuration(scope) {
+  var inputs = scope ? scope.querySelectorAll('input[placeholder="HH"]') : [];
+  var hInput = inputs.length ? inputs[inputs.length - 1] : null;
+  if (!hInput) {
+    console.error('[Timers] New timer has no duration input to focus', { scope: scope });
+    return;
+  }
+  hInput.focus();
+  if (typeof hInput.select === 'function') hInput.select();
+}
+
+// ── Running timers survive a page refresh ────────────────────────────────────
+// Timer runtimes only live in memory, so a reload stopped them. Each timer's
+// state is kept in localStorage (shared by this browser's tabs) under a key:
+//   "ia:{alertId}"            — independent timers (main-views-alarms.js)
+//   "chit:{chitId}:{index}"   — chit timers in the editor (editor-alerts.js)
+// State: {running: true, endTs} while running, {remaining} when paused.
+var CWOC_TIMER_STORE_KEY = 'cwoc_timer_runtime';
+
+function cwocLoadTimerStates() {
+  try {
+    return JSON.parse(localStorage.getItem(CWOC_TIMER_STORE_KEY) || '{}') || {};
+  } catch (e) {
+    console.error('[Timers] Could not read saved timer state', e);
+    return {};
+  }
+}
+
+/** Save one timer's state; null clears it. */
+function cwocSaveTimerState(key, state) {
+  var store = cwocLoadTimerStates();
+  if (state) store[key] = state; else delete store[key];
+  try {
+    localStorage.setItem(CWOC_TIMER_STORE_KEY, JSON.stringify(store));
+  } catch (e) {
+    console.error('[Timers] Could not save timer state', { key: key, state: state, error: e.message });
+  }
+}
+
+/**
+ * A saved timer as {running, remaining} for a fresh page: running timers get
+ * their seconds left from the saved end time; one that ended while the page
+ * was closed is cleared (its "time's up" push was already sent by the server).
+ * Returns null when nothing usable is saved.
+ */
+function cwocRestoreTimerState(key) {
+  var saved = cwocLoadTimerStates()[key];
+  if (!saved) return null;
+  if (saved.running && saved.endTs) {
+    var left = (saved.endTs - Date.now()) / 1000;
+    if (left > 0) {
+      console.log('[Timers] Restored running timer', { key: key, secondsLeft: Math.round(left) });
+      return { running: true, remaining: left, endTs: saved.endTs };
+    }
+    console.log('[Timers] Saved timer finished while the page was closed', { key: key });
+    cwocSaveTimerState(key, null);
+    return null;
+  }
+  if (typeof saved.remaining === 'number') return { running: false, remaining: saved.remaining };
+  return null;
+}
+
 // ── Shared Alarm Card Builder ────────────────────────────────────────────────
 // Used by both the chit editor (editor-alerts.js) and the independent alerts
 // board (main-views-alarms.js) to render alarm cards with identical UI.
 //
 // opts:
 //   alarm       — alarm data object { name, time, days, enabled, delete_after_dismiss }
-//   onNameChange(name)   — called when name changes
+//   onNameChange(name)   — called when name changes (every keystroke, or only on blur/Enter with nameCommitOnly)
+//   nameCommitOnly       — true: call onNameChange only when editing finishes (independent board)
 //   onTimeChange(time24) — called when time changes (24h format "HH:MM")
 //   onDaysChange(days)   — called when days array changes
 //   onToggle()           — called when enabled toggled
 //   onDelete()           — called when delete clicked
 //   onSoundChange(soundId) — called when the alert sound changes (optional, omit to hide the sound picker)
 //   onDeleteAfterDismissChange(val) — called when "delete after dismiss" changes (optional, omit to hide)
+//   onEphemeralChange(val) — called when the Ephemeral Alarm button (🗑) changes (optional, omit to hide).
+//                            The button is locked off while any repeat day is selected
 //   snoozeKey            — snooze registry key (optional, shows snooze bar if snoozed)
 //   snoozeRegistry       — object mapping snoozeKey -> endTs (optional)
 //   getSnoozeMs          — function returning snooze duration in ms (optional)
@@ -233,9 +464,9 @@ function cwocBuildAlarmCard(opts) {
   wrap.className = "cwoc-alarm-card";
   if (!alarm.enabled) wrap.classList.add("cwoc-alarm-disabled");
 
-  // Row 1: name, time, toggle, delete
+  // Three lines: (1) [On/Off · 🔊] · time (centered) · [delete], (2) name, (3) days
   var row1 = document.createElement("div");
-  row1.className = "cwoc-alarm-card-row";
+  row1.className = "cwoc-alarm-card-row cwoc-alert-top-row"; // same-height controls (shared-alerts.css)
 
   var nameInput = document.createElement("input");
   nameInput.type = "text";
@@ -243,7 +474,12 @@ function cwocBuildAlarmCard(opts) {
   nameInput.placeholder = "Alarm name";
   nameInput.className = "cwoc-alarm-name";
   if (!alarm.enabled) nameInput.style.opacity = "0.45";
-  nameInput.addEventListener("input", function() { if (opts.onNameChange) opts.onNameChange(nameInput.value); });
+  // opts.nameCommitOnly: report the name only when editing finishes (blur/Enter) —
+  // the independent board saves and re-renders on every change, which would
+  // destroy the field mid-typing and send the next keys to the page hotkeys
+  if (!opts.nameCommitOnly) {
+    nameInput.addEventListener("input", function() { if (opts.onNameChange) opts.onNameChange(nameInput.value); });
+  }
   nameInput.addEventListener("change", function() { if (opts.onNameChange) opts.onNameChange(nameInput.value); });
 
   var timeInput = document.createElement("input");
@@ -300,11 +536,38 @@ function cwocBuildAlarmCard(opts) {
   delBtn.textContent = "\u274C";
   delBtn.onclick = function() { if (opts.onDelete) opts.onDelete(); };
 
-  row1.appendChild(nameInput);
+  // Ephemeral Alarm button (🗑), between the time and ❌ (cwocBuildEphemeralButton)
+  var eph = opts.onEphemeralChange
+    ? cwocBuildEphemeralButton(!!alarm.ephemeral, alarm.days, function(val) {
+        alarm.ephemeral = val;
+        opts.onEphemeralChange(val);
+      })
+    : null;
+  var ephBtn = eph ? eph.button : null;
+  var refreshEphBtn = function(days) { if (eph) eph.setDays(days); };
+
+  // Optional: this alarm's own sound — 🔊 button in the top row, picker panel below the days
+  var soundToggle = opts.onSoundChange ? cwocBuildSoundToggle('alarm', alarm.sound, opts.onSoundChange) : null;
+
+  // Left and right groups take equal width (CSS grid), so the time is centered
+  var leftGroup = document.createElement("div");
+  leftGroup.className = "cwoc-alarm-row-left";
+  leftGroup.appendChild(toggleBtn);
+  if (soundToggle) leftGroup.appendChild(soundToggle.button);
+  var rightGroup = document.createElement("div");
+  rightGroup.className = "cwoc-alarm-row-right";
+  if (ephBtn) rightGroup.appendChild(ephBtn);
+  rightGroup.appendChild(delBtn);
+  row1.appendChild(leftGroup);
   row1.appendChild(timeInput);
-  row1.appendChild(toggleBtn);
-  row1.appendChild(delBtn);
+  row1.appendChild(rightGroup);
   wrap.appendChild(row1);
+
+  // Line 2: the alarm name on its own line
+  var nameRow = document.createElement("div");
+  nameRow.className = "cwoc-alarm-name-row";
+  nameRow.appendChild(nameInput);
+  wrap.appendChild(nameRow);
 
   // Row 2: Days checkboxes
   var daysRow = document.createElement("div");
@@ -314,25 +577,37 @@ function cwocBuildAlarmCard(opts) {
   var wsd = (window._cwocSettings && window._cwocSettings.week_start_day !== undefined) ? parseInt(window._cwocSettings.week_start_day) || 0 : 0;
   for (var d = 0; d < 7; d++) {
     var day = allDays[(wsd + d) % 7];
+    // Day pill: green/black when on, grey/red when off. The checkbox is
+    // visually hidden (still focusable); clicking the pill toggles it.
     var lbl = document.createElement("label");
-    lbl.className = "cwoc-alarm-day-label";
+    lbl.className = "cwoc-alarm-day";
     var cb = document.createElement("input");
     cb.type = "checkbox";
+    cb.className = "cwoc-alarm-day-cb";
     cb.value = day;
     cb.checked = (alarm.days || []).indexOf(day) !== -1;
-    (function(dayVal, checkbox) {
+    lbl.classList.toggle("cwoc-alarm-day-on", cb.checked);
+    (function(dayVal, checkbox, pill) {
       checkbox.addEventListener("change", function() {
+        pill.classList.toggle("cwoc-alarm-day-on", checkbox.checked);
         var days = (alarm.days || []).slice();
         if (checkbox.checked) { if (days.indexOf(dayVal) === -1) days.push(dayVal); }
         else { var i = days.indexOf(dayVal); if (i !== -1) days.splice(i, 1); }
+        // A repeating alarm can't be ephemeral: clear it before the save below.
+        // Removing the last day does NOT turn it back on; the user may click 🗑.
+        if (days.length > 0 && alarm.ephemeral) alarm.ephemeral = false;
         if (opts.onDaysChange) opts.onDaysChange(days);
+        refreshEphBtn(days);
       });
-    })(day, cb);
+    })(day, cb, lbl);
+    lbl.title = day; // full name on hover; the circle shows the initial
     lbl.appendChild(cb);
-    lbl.appendChild(document.createTextNode(day));
+    lbl.appendChild(document.createTextNode(day.charAt(0)));
     daysRow.appendChild(lbl);
   }
   wrap.appendChild(daysRow);
+
+  if (soundToggle) wrap.appendChild(soundToggle.panel);
 
   // Optional: Delete after dismissal checkbox (editor only)
   if (opts.onDeleteAfterDismissChange) {
@@ -410,8 +685,61 @@ function cwocBuildAlarmCard(opts) {
   return wrap;
 }
 
+// ── Ephemeral Alarm button (🗑) ──────────────────────────────────────────────
+// One button for every alarm UI on web (alarm cards and the Quick Alert alarm
+// form). Grey when off, red when on, locked off while any repeat day is
+// selected. Adding a day turns it off; removing the last day leaves it off,
+// and the user may then click it back on.
+
+/** Tooltip for the 🗑 button in each state. */
+function cwocEphemeralTooltip(on, locked) {
+  if (locked) return "Ephemeral Alarm: unavailable while repeat days are selected. Remove all repeat days, then click to turn it on.";
+  if (on) return "Ephemeral Alarm (on): this alarm is removed once it is dismissed. Click to turn off.";
+  return "Ephemeral Alarm (off): click to have this alarm removed once it is dismissed.";
+}
+
+/**
+ * Build the 🗑 button. Returns { button, setDays(days), isOn() }. Call setDays
+ * whenever the alarm's days change: any day turns it off and locks it.
+ * onChange(val) runs on a click and when a day turns it off.
+ */
+function cwocBuildEphemeralButton(initialOn, initialDays, onChange) {
+  var state = { on: !!initialOn, days: (initialDays || []).slice() };
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "cwoc-alarm-eph";
+  btn.textContent = "\uD83D\uDDD1";
+  function render() {
+    var locked = state.days.length > 0;
+    var on = !locked && state.on;
+    btn.classList.toggle("cwoc-alarm-eph-on", on);
+    btn.classList.toggle("cwoc-alarm-eph-locked", locked);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    btn.setAttribute("aria-disabled", locked ? "true" : "false");
+    btn.title = cwocEphemeralTooltip(on, locked);
+  }
+  btn.onclick = function() {
+    if (state.days.length > 0) return; // repeating alarms can't be ephemeral
+    state.on = !state.on;
+    render();
+    if (onChange) onChange(state.on);
+  };
+  render();
+  return {
+    button: btn,
+    isOn: function() { return state.on && state.days.length === 0; },
+    setDays: function(days) {
+      state.days = (days || []).slice();
+      // A repeat day turns it off (callers that save have already cleared the flag)
+      if (state.days.length > 0) state.on = false;
+      render();
+    }
+  };
+}
+
 // ── Bold alert modal (works on any page) ──
 function _sharedShowAlertModal(opts) {
+  cwocAlarmLog('modal shown: "' + (opts.title || '') + '" snoozeKey=' + opts.snoozeKey + ' triggerKey=' + opts.triggerKey);
   document.body.style.overflow = 'hidden';
   document.body.style.touchAction = 'none';
   var overlay = document.createElement('div');
@@ -477,6 +805,7 @@ function _sharedShowAlertModal(opts) {
   }
   var dismissBtn = document.createElement('button'); dismissBtn.style.cssText = btnPrimaryStyle; dismissBtn.textContent = '✕ Dismiss';
   dismissBtn.onclick = function() {
+    cwocAlarmLog('user Dismiss: snoozeKey=' + opts.snoozeKey + ' triggerKey=' + opts.triggerKey);
     // Only a real dismiss runs onUserDismiss (e.g. "delete chit after dismissal")
     if (typeof opts.onUserDismiss === 'function') opts.onUserDismiss();
     cwocStopAllAlertSounds();
@@ -491,6 +820,7 @@ function _sharedShowAlertModal(opts) {
   if (opts.showSnooze) {
     var snoozeBtn = document.createElement('button'); snoozeBtn.style.cssText = btnStyle; snoozeBtn.textContent = '💤 Snooze';
     snoozeBtn.onclick = function() {
+      cwocAlarmLog('user Snooze: snoozeKey=' + opts.snoozeKey);
       cwocStopAllAlertSounds();
       _sharedDismissModal(overlay, opts);
       if (opts.snoozeKey) {
@@ -520,6 +850,7 @@ function _sharedShowAlertModal(opts) {
   function _block(e) {
     if (e.key === 'Tab') return;
     if (e.key === 'Escape') {
+      cwocAlarmLog('user ESC dismiss: snoozeKey=' + opts.snoozeKey + ' triggerKey=' + opts.triggerKey);
       if (typeof opts.onUserDismiss === 'function') opts.onUserDismiss();
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -589,6 +920,82 @@ function _sharedDeleteChitAfterDismiss(chitId) {
     .catch(function(err) { console.error('[Alarms] Delete after dismiss failed for chit ' + chitId + ':', err); });
 }
 
+// ── Ephemeral alarms ─────────────────────────────────────────────────────────
+// An Ephemeral Alarm (🗑 button on the alarm card) removes ITSELF once it is
+// dismissed. Only the alarm goes: a chit alarm is taken out of the chit's
+// alerts, an independent alarm is deleted. A repeating alarm (any day selected)
+// is never ephemeral.
+// The SERVER does the removal when the dismiss is reported (POST /api/alert-state,
+// see _remove_ephemeral_alarm in routes/settings.py), so web, mobile web and the
+// app all behave the same. The page only drops the alarm from its own copies here.
+
+/** True when the alarm object is an active ephemeral alarm (flag on, no repeat days). */
+function _sharedIsEphemeralAlarm(alarm) {
+  return !!(alarm && alarm.ephemeral && !(alarm.days && alarm.days.length > 0));
+}
+
+/**
+ * Where an ephemeral alarm lives, for the dismiss handler and the alarm_fired
+ * messages (so other tabs/devices can update too). Null when not ephemeral.
+ * Chit alarm: { chitId, idx, time }. Independent alarm: { independentId }.
+ */
+function _sharedEphemeralTarget(alarm, chitId, idx, independentId) {
+  if (!_sharedIsEphemeralAlarm(alarm)) return null;
+  if (independentId) return { independentId: independentId };
+  return { chitId: chitId, idx: idx, time: alarm.time };
+}
+
+/** onUserDismiss callback for a target from _sharedEphemeralTarget (null if none). */
+function _sharedEphemeralDismissHandler(target) {
+  if (!target) return null;
+  return function() { _sharedRemoveEphemeralAlarm(target); };
+}
+
+/**
+ * After a real dismiss of an ephemeral alarm: drop it from this page's copies
+ * right away (the server removes it for real when the dismiss is reported),
+ * then reload from the server a moment later.
+ */
+function _sharedRemoveEphemeralAlarm(target) {
+  if (!target) return;
+  console.log('[Ephemeral] Dismissed ephemeral alarm, dropping it locally (server removes it):', JSON.stringify(target));
+  try {
+    if (target.independentId) {
+      window._sharedIndependentAlerts = (window._sharedIndependentAlerts || []).filter(function(a) { return a.id !== target.independentId; });
+      if (typeof _independentAlerts !== 'undefined' && Array.isArray(_independentAlerts)) {
+        _independentAlerts = _independentAlerts.filter(function(a) { return a.id !== target.independentId; });
+      }
+    } else {
+      var shared = (window._sharedChits || []).find(function(c) { return c.id === target.chitId; });
+      if (shared && Array.isArray(shared.alerts) && _sharedIsEphemeralAlarm(shared.alerts[target.idx])) {
+        shared.alerts = shared.alerts.slice(0, target.idx).concat(shared.alerts.slice(target.idx + 1));
+      }
+      // The chit is open in the editor: drop the alarm there too, so a later Save doesn't put it back
+      var openId = window.currentChitId || new URLSearchParams(window.location.search).get('id');
+      if (window._alertsData && Array.isArray(window._alertsData.alarms) && openId === target.chitId) {
+        var local = window._alertsData.alarms.findIndex(function(a) { return _sharedIsEphemeralAlarm(a) && a.time === target.time; });
+        console.log('[Ephemeral] Open editor copy: alarm index ' + local);
+        if (local !== -1) {
+          window._alertsData.alarms.splice(local, 1);
+          if (typeof renderAlarmsContainer === 'function') renderAlarmsContainer();
+        }
+      }
+    }
+    if (typeof displayChits === 'function' && typeof currentTab !== 'undefined' && currentTab === 'Alarms') displayChits();
+    setTimeout(function() {
+      console.log('[Ephemeral] Reloading chits and independent alerts after the removal');
+      if (typeof _fetchIndependentAlerts === 'function') {
+        _fetchIndependentAlerts().then(function() {
+          if (typeof displayChits === 'function' && typeof currentTab !== 'undefined' && currentTab === 'Alarms') displayChits();
+        });
+      }
+      if (typeof fetchChits === 'function') fetchChits();
+      _sharedFetchData();
+    }, 1500);
+  } catch (err) {
+    console.error('[Ephemeral] Local update after dismiss failed for ' + JSON.stringify(target) + ': ' + (err && err.message), err);
+  }
+}
 /**
  * "Delete past alarm chits" chit option: archive alarm-only chits (no dates, no
  * note) once all of today's enabled alarm times have passed. Runs in the leader
@@ -998,9 +1405,12 @@ function _globalGetHabitCycleEnd(chit) {
 
 // ── The alarm checker — runs every second on every page ──
 function _sharedCheckAlarms() {
-  // Only the leader tab should fire alarms. Follower tabs receive alarm events
-  // via BroadcastChannel from the leader (no duplicate ringing).
-  if (typeof cwocTabSyncIsLeader === 'function' && !cwocTabSyncIsLeader()) return;
+  // Only the leader tab rings (sound, cross-device message, tab broadcast).
+  // Follower tabs check too and show a due alarm SILENTLY on their own, so a
+  // tab never depends on the leader's relay reaching it (a background leader
+  // can be throttled or miss it). The triggered-key set stops a later relay
+  // from showing it twice.
+  var isFollower = (typeof cwocTabSyncIsLeader === 'function' && !cwocTabSyncIsLeader());
 
   var now = new Date();
   var hh = String(now.getHours()).padStart(2, '0');
@@ -1023,19 +1433,27 @@ function _sharedCheckAlarms() {
       var snoozeKey = chit.id + '-' + idx;
       if (window._sharedSnoozeRegistry[snoozeKey] && Date.now() < window._sharedSnoozeRegistry[snoozeKey]) return;
       window._sharedAlarmTriggered.add(key);
+      // Delete-chit wins over ephemeral (the whole chit goes anyway)
+      var ephTarget = alert.delete_after_dismiss ? null : _sharedEphemeralTarget(alert, chit.id, idx);
+      cwocAlarmLog('due: chit alarm "' + (chit.title || '') + '" ' + alert.time + ' key=' + key + (isFollower ? ' (follower: showing silently)' : ' (leader: ringing)'));
+      if (isFollower) {
+        _sharedShowAlertModal({ icon: '🔔', title: chit.title || 'Alarm', subtitle: _sharedFmtTime(alert.time) + (alert.name ? ' — ' + alert.name : ''), chitId: chit.id, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: key,
+          onUserDismiss: alert.delete_after_dismiss ? function() { _sharedDeleteChitAfterDismiss(chit.id); } : _sharedEphemeralDismissHandler(ephTarget) });
+        return;
+      }
       _sharedPlayAlarm(alert.sound);
       _sharedShowAlertModal({ icon: '🔔', title: chit.title || 'Alarm', subtitle: _sharedFmtTime(alert.time) + (alert.name ? ' — ' + alert.name : ''), chitId: chit.id, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: key,
-        onUserDismiss: alert.delete_after_dismiss ? function() { _sharedDeleteChitAfterDismiss(chit.id); } : null });
+        onUserDismiss: alert.delete_after_dismiss ? function() { _sharedDeleteChitAfterDismiss(chit.id); } : _sharedEphemeralDismissHandler(ephTarget) });
       _sharedBrowserNotif('🔔 Alarm: ' + (chit.title || 'Alarm'), _sharedFmtTime(alert.time), chit.id);
-      syncSend('alarm_fired', { title: chit.title, subtitle: _sharedFmtTime(alert.time), chitId: chit.id, snoozeKey: snoozeKey, triggerKey: key, sound: alert.sound || '' });
+      syncSend('alarm_fired', { title: chit.title, subtitle: _sharedFmtTime(alert.time), chitId: chit.id, snoozeKey: snoozeKey, triggerKey: key, sound: alert.sound || '', ephemeral: ephTarget });
       if (typeof cwocTabSyncAlarmFired === 'function') {
-        cwocTabSyncAlarmFired({ title: chit.title || 'Alarm', subtitle: _sharedFmtTime(alert.time) + (alert.name ? ' — ' + alert.name : ''), chitId: chit.id, snoozeKey: snoozeKey, triggerKey: key, sound: alert.sound || '' });
+        cwocTabSyncAlarmFired({ title: chit.title || 'Alarm', subtitle: _sharedFmtTime(alert.time) + (alert.name ? ' — ' + alert.name : ''), chitId: chit.id, snoozeKey: snoozeKey, triggerKey: key, sound: alert.sound || '', ephemeral: ephTarget });
       }
     });
   });
 
   // Once a minute: archive alarm-only chits whose alarms have all passed (chit option)
-  if (now.getSeconds() === 0) _sharedArchivePastAlarmChits(currentTime);
+  if (!isFollower && now.getSeconds() === 0) _sharedArchivePastAlarmChits(currentTime);
   // Check independent alarms
   window._sharedIndependentAlerts.forEach(function(ia) {
     var ad = ia.data || ia;
@@ -1049,15 +1467,23 @@ function _sharedCheckAlarms() {
     if (window._sharedSnoozeRegistry[snoozeKey] && Date.now() < window._sharedSnoozeRegistry[snoozeKey]) return;
     window._sharedAlarmTriggered.add(key);
     var name = ad.name || 'Independent Alarm';
+    var iaEphTarget = _sharedEphemeralTarget(ad, null, null, ia.id);
+    cwocAlarmLog('due: independent alarm "' + name + '" ' + ad.time + ' key=' + key + (isFollower ? ' (follower: showing silently)' : ' (leader: ringing)'));
+    if (isFollower) {
+      _sharedShowAlertModal({ icon: '🔔', title: name, subtitle: _sharedFmtTime(ad.time), onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: key, onUserDismiss: _sharedEphemeralDismissHandler(iaEphTarget) });
+      return;
+    }
     _sharedPlayAlarm(ad.sound);
-    _sharedShowAlertModal({ icon: '🔔', title: name, subtitle: _sharedFmtTime(ad.time), onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: key });
+    _sharedShowAlertModal({ icon: '🔔', title: name, subtitle: _sharedFmtTime(ad.time), onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: key, onUserDismiss: _sharedEphemeralDismissHandler(iaEphTarget) });
     _sharedBrowserNotif('🔔 ' + name, _sharedFmtTime(ad.time));
-    syncSend('alarm_fired', { title: name, subtitle: _sharedFmtTime(ad.time), snoozeKey: snoozeKey, triggerKey: key, sound: ad.sound || '' });
+    syncSend('alarm_fired', { title: name, subtitle: _sharedFmtTime(ad.time), snoozeKey: snoozeKey, triggerKey: key, sound: ad.sound || '', ephemeral: iaEphTarget });
     if (typeof cwocTabSyncAlarmFired === 'function') {
-      cwocTabSyncAlarmFired({ title: name, subtitle: _sharedFmtTime(ad.time), snoozeKey: snoozeKey, triggerKey: key, sound: ad.sound || '' });
+      cwocTabSyncAlarmFired({ title: name, subtitle: _sharedFmtTime(ad.time), snoozeKey: snoozeKey, triggerKey: key, sound: ad.sound || '', ephemeral: iaEphTarget });
     }
   });
 
+  // Expired snoozes re-ring from the leader only (followers get its relay)
+  if (isFollower) return;
   // Check expired snoozes
   Object.keys(window._sharedSnoozeRegistry).forEach(function(snoozeKey) {
     var until = window._sharedSnoozeRegistry[snoozeKey];
@@ -1066,22 +1492,22 @@ function _sharedCheckAlarms() {
     if (window._sharedAlarmTriggered.has(refireKey)) return;
     window._sharedAlarmTriggered.add(refireKey);
     delete window._sharedSnoozeRegistry[snoozeKey];
-    var name = 'Alarm', time = '', chitId = null, sound = '';
+    var name = 'Alarm', time = '', chitId = null, sound = '', refireEph = null;
     if (snoozeKey.indexOf('ia-') === 0) {
       var iaId = snoozeKey.slice(3);
       var ia = window._sharedIndependentAlerts.find(function(a) { return a.id === iaId; });
-      if (ia) { var ad = ia.data || ia; name = ad.name || 'Independent Alarm'; time = ad.time || ''; sound = ad.sound || ''; }
+      if (ia) { var ad = ia.data || ia; name = ad.name || 'Independent Alarm'; time = ad.time || ''; sound = ad.sound || ''; refireEph = _sharedEphemeralTarget(ad, null, null, ia.id); }
     } else {
       var parts = snoozeKey.split('-'); var cId = parts.slice(0,-1).join('-'); var aIdx = parseInt(parts[parts.length-1]);
       var chit = window._sharedChits.find(function(c) { return c.id === cId; });
-      if (chit && Array.isArray(chit.alerts) && chit.alerts[aIdx]) { name = chit.title || 'Alarm'; time = chit.alerts[aIdx].time || ''; chitId = chit.id; sound = chit.alerts[aIdx].sound || ''; }
+      if (chit && Array.isArray(chit.alerts) && chit.alerts[aIdx]) { name = chit.title || 'Alarm'; time = chit.alerts[aIdx].time || ''; chitId = chit.id; sound = chit.alerts[aIdx].sound || ''; if (!chit.alerts[aIdx].delete_after_dismiss) refireEph = _sharedEphemeralTarget(chit.alerts[aIdx], chit.id, aIdx); }
     }
     _sharedPlayAlarm(sound);
-    _sharedShowAlertModal({ icon: '🔔', title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: refireKey });
+    _sharedShowAlertModal({ icon: '🔔', title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: snoozeKey, triggerKey: refireKey, onUserDismiss: _sharedEphemeralDismissHandler(refireEph) });
     _sharedBrowserNotif('🔔 ' + name, _sharedFmtTime(time));
-    syncSend('alarm_fired', { title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, snoozeKey: snoozeKey, triggerKey: refireKey, sound: sound });
+    syncSend('alarm_fired', { title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, snoozeKey: snoozeKey, triggerKey: refireKey, sound: sound, ephemeral: refireEph });
     if (typeof cwocTabSyncAlarmFired === 'function') {
-      cwocTabSyncAlarmFired({ title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, snoozeKey: snoozeKey, triggerKey: refireKey, sound: sound });
+      cwocTabSyncAlarmFired({ title: name, subtitle: _sharedFmtTime(time) + ' (snoozed)', chitId: chitId, snoozeKey: snoozeKey, triggerKey: refireKey, sound: sound, ephemeral: refireEph });
     }
   });
 
@@ -1096,20 +1522,23 @@ function _initSharedAlarmSync() {
   if (typeof syncOn !== 'function') return;
 
   syncOn('alarm_fired', function(msg) {
-    if (msg.triggerKey && window._sharedAlarmTriggered.has(msg.triggerKey)) return;
+    var already = !!(msg.triggerKey && window._sharedAlarmTriggered.has(msg.triggerKey));
+    cwocAlarmLog('ws alarm_fired from another device: "' + (msg.title || '') + '" key=' + msg.triggerKey + (already ? ' (already shown here, skipped)' : ' (showing)'));
+    if (already) return;
     if (msg.triggerKey) window._sharedAlarmTriggered.add(msg.triggerKey);
     // Only the leader tab plays sound for cross-device sync messages
     if (typeof cwocTabSyncIsLeader === 'function' && cwocTabSyncIsLeader()) {
       _sharedPlayAlarm(msg.sound);
     }
-    _sharedShowAlertModal({ icon: '🔔', title: msg.title || 'Alarm', subtitle: msg.subtitle || '', chitId: msg.chitId, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: msg.snoozeKey, triggerKey: msg.triggerKey });
+    _sharedShowAlertModal({ icon: '🔔', title: msg.title || 'Alarm', subtitle: msg.subtitle || '', chitId: msg.chitId, onDismiss: _sharedStopAlarm, showSnooze: true, snoozeKey: msg.snoozeKey, triggerKey: msg.triggerKey, onUserDismiss: _sharedEphemeralDismissHandler(msg.ephemeral) });
     // If leader, broadcast to other local tabs (they show modal, no sound)
     if (typeof cwocTabSyncIsLeader === 'function' && cwocTabSyncIsLeader() && typeof cwocTabSyncAlarmFired === 'function') {
-      cwocTabSyncAlarmFired({ title: msg.title || 'Alarm', subtitle: msg.subtitle || '', chitId: msg.chitId, snoozeKey: msg.snoozeKey, triggerKey: msg.triggerKey, sound: msg.sound || '' });
+      cwocTabSyncAlarmFired({ title: msg.title || 'Alarm', subtitle: msg.subtitle || '', chitId: msg.chitId, snoozeKey: msg.snoozeKey, triggerKey: msg.triggerKey, sound: msg.sound || '', ephemeral: msg.ephemeral || null });
     }
   });
 
   syncOn('alert_dismissed', function(msg) {
+    cwocAlarmLog('ws alert_dismissed: snoozeKey=' + msg.snoozeKey + ' triggerKey=' + msg.triggerKey);
     if (msg.triggerKey) window._sharedAlarmTriggered.add(msg.triggerKey);
     if (msg.snoozeKey) {
       window._sharedAlarmTriggered.add(msg.snoozeKey);
@@ -1166,6 +1595,16 @@ function _initSharedAlarmSync() {
 
   // Data sync
   syncOn('alerts_changed', function() { _sharedFetchData(); });
+  // Sent by the server on every independent alert create/update/delete
+  syncOn('standalone_alerts_changed', function(msg) {
+    cwocAlarmLog('ws standalone_alerts_changed: ' + (msg.action || '') + ' ' + (msg.id || '') + ', reloading');
+    _sharedFetchData();
+    if (typeof _fetchIndependentAlerts === 'function') {
+      _fetchIndependentAlerts().then(function() {
+        if (typeof displayChits === 'function' && typeof currentTab !== 'undefined' && currentTab === 'Alarms') displayChits();
+      });
+    }
+  });
   syncOn('chits_changed', function() { _sharedFetchData(); });
 }
 
@@ -1370,15 +1809,23 @@ function _quickAlertShowEditor(type) {
     allDays.forEach(function(day) {
       var lbl = document.createElement('label');
       lbl.style.cssText = 'display:flex;align-items:center;gap:2px;cursor:pointer;';
-      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = day; cb.checked = (day === today);
+      // New alarms start with no repeat days: they ring once
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = day; cb.checked = false;
       lbl.appendChild(cb); lbl.appendChild(document.createTextNode(day)); daysDiv.appendChild(lbl);
     });
+    // Ephemeral Alarm 🗑, on by default; a repeat day turns it off and locks it
+    var qaEph = cwocBuildEphemeralButton(true, [], null);
+    daysDiv.addEventListener('change', function() {
+      var picked = []; daysDiv.querySelectorAll('input:checked').forEach(function(c) { picked.push(c.value); });
+      qaEph.setDays(picked);
+    });
+    daysDiv.appendChild(qaEph.button);
     formDiv.appendChild(daysDiv);
     var alarmSound = '';
     formDiv.appendChild(cwocBuildAlertSoundRow('alarm', '', function(id) { alarmSound = id; }));
     formDiv._getData = function() {
       var days = []; daysDiv.querySelectorAll('input:checked').forEach(function(cb) { days.push(cb.value); });
-      return { _type: 'alarm', name: nameInput.value.trim(), time: timeInput.value, days: days, enabled: true, sound: alarmSound };
+      return { _type: 'alarm', name: nameInput.value.trim(), time: timeInput.value, days: days, enabled: true, sound: alarmSound, ephemeral: qaEph.isOn() };
     };
     setTimeout(function() { if (typeof cwocTimePicker !== 'undefined') cwocTimePicker.open(timeInput); }, 100);
   } else if (type === 'timer') {

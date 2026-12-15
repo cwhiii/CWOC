@@ -53,6 +53,9 @@ import com.cwoc.app.ui.theme.CwocOutline
 import com.cwoc.app.ui.theme.CwocInputDefaults
 import com.cwoc.app.ui.components.DrumRollerTimePicker
 import com.cwoc.app.ui.components.SoundPicker
+import com.cwoc.app.ui.components.SoundToggleButton
+import com.cwoc.app.ui.components.AlarmDayColors
+import com.cwoc.app.ui.components.AlertEphemeralButton
 import com.cwoc.app.sound.SoundCategory
 
 // ─── Data Model ─────────────────────────────────────────────────────────────────
@@ -62,7 +65,7 @@ import com.cwoc.app.sound.SoundCategory
  *
  * Matches the web's alert data model:
  * - Notifications: {_type:"notification", value, unit, atTarget, afterTarget, targetType}
- * - Alarms: {_type:"alarm", time, days, enabled, name, delete_after_dismiss}
+ * - Alarms: {_type:"alarm", time, days, enabled, name, delete_after_dismiss, ephemeral}
  * - Timers: {_type:"timer", duration, name, loop}
  * - Stopwatches: {_type:"stopwatch", name}
  *
@@ -81,6 +84,7 @@ import com.cwoc.app.sound.SoundCategory
  * @param unit Time unit for notifications: "minutes", "hours", "days", "weeks"
  * @param value Numeric value for the offset (used with unit)
  * @param deleteAfterDismiss Whether to delete the chit after the alarm is dismissed
+ * @param ephemeral Ephemeral Alarm: the alarm removes itself once dismissed (never with repeat days)
  * @param weatherCondition Weather condition type for weather notifications
  * @param weatherThreshold Numeric threshold for weather condition (stored in canonical units: °C, km/h, mm)
  * @param sound Sound library id for alarm/timer/notification alerts (null = category default)
@@ -102,6 +106,7 @@ data class AlertItem(
     val unit: String? = null,
     val value: Int? = null,
     val deleteAfterDismiss: Boolean = false,
+    val ephemeral: Boolean = false,
     val weatherCondition: String? = null,
     val weatherThreshold: Double? = null,
     /** Sound library id for this alert (null = the category default). Stored as `sound`. */
@@ -191,6 +196,14 @@ fun AlertsZone(
                             onAlertsChanged(serializeAlerts(updated))
                         }
                     } else null,
+                    onToggleEphemeral = if (alert.type == "alarm") {
+                        {
+                            val updated = alerts.map {
+                                if (it.id == alert.id) it.copy(ephemeral = !it.ephemeral) else it
+                            }
+                            onAlertsChanged(serializeAlerts(updated))
+                        }
+                    } else null,
                     onSoundChange = if (alertHasSound(alert.type)) {
                         { newSound ->
                             val updated = alerts.map {
@@ -242,8 +255,11 @@ private fun AlertRow(
     timeFormat: String,
     onDelete: () -> Unit,
     onToggleEnabled: (() -> Unit)? = null,
+    onToggleEphemeral: (() -> Unit)? = null,
     onSoundChange: ((String?) -> Unit)? = null
 ) {
+    // This alert's sound picker is hidden behind the 🔊 button
+    var soundOpen by remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
@@ -287,6 +303,24 @@ private fun AlertRow(
             )
         }
 
+        // Sound: grey = default, colored = this alert has its own sound
+        if (onSoundChange != null) {
+            SoundToggleButton(
+                soundId = alert.sound,
+                open = soundOpen,
+                onToggle = { soundOpen = !soundOpen },
+                modifier = Modifier.padding(end = 2.dp)
+            )
+        }
+        // Ephemeral Alarm (🗑): locked off while the alarm has repeat days
+        if (alert.type == "alarm" && onToggleEphemeral != null) {
+            AlertEphemeralButton(
+                on = alert.ephemeral,
+                locked = !alert.daysOfWeek.isNullOrBlank(),
+                onToggle = onToggleEphemeral,
+                modifier = Modifier.padding(end = 2.dp)
+            )
+        }
         // Delete button
         IconButton(onClick = onDelete) {
             Icon(
@@ -296,13 +330,13 @@ private fun AlertRow(
             )
         }
     }
-    // Sound for this alert (alarm / timer / notification)
-    if (onSoundChange != null) {
+    // Sound picker for this alert (alarm / timer / notification), while open
+    if (onSoundChange != null && soundOpen) {
         SoundPicker(
             category = SoundCategory.fromAlertType(alert.type),
             soundId = alert.sound,
             onSoundChange = onSoundChange,
-            label = "Sound",
+            label = null,
             modifier = Modifier.padding(start = 36.dp, bottom = 4.dp)
         )
     }
@@ -344,11 +378,15 @@ private fun AddAlertForm(
     var notifValue by remember { mutableStateOf<Int?>(15) }
     // Delete after dismiss for alarms
     var deleteAfterDismiss by remember { mutableStateOf(false) }
+    // Ephemeral Alarm: remove the alarm once dismissed (on by default for new alarms;
+    // a repeat day turns it off and locks it; removing the last day leaves it off)
+    var ephemeral by remember { mutableStateOf(true) }
     // Weather notification state
     var weatherCondition by remember { mutableStateOf("high_above") }
     var weatherThreshold by remember { mutableStateOf("") }
     // Sound library choice (null = default)
     var alertSound by remember { mutableStateOf<String?>(null) }
+    var alertSoundOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -574,8 +612,17 @@ private fun AddAlertForm(
                             val dayLower = day.lowercase()
                             if (isSelected) current.remove(dayLower) else current.add(dayLower)
                             daysOfWeek = current.joinToString(",")
+                            // A repeating alarm can't be ephemeral
+                            if (daysOfWeek.isNotBlank()) ephemeral = false
                         },
-                        label = { Text(day.take(2), style = MaterialTheme.typography.labelSmall) },
+                        label = { Text(day.take(2), style = MaterialTheme.typography.labelSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+                        // Green/black when on, grey/red when off (AlarmDayColors, same as web)
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            containerColor = AlarmDayColors.OffBackground,
+                            labelColor = AlarmDayColors.OffText,
+                            selectedContainerColor = AlarmDayColors.OnBackground,
+                            selectedLabelColor = AlarmDayColors.OnText
+                        ),
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -591,6 +638,20 @@ private fun AddAlertForm(
                 androidx.compose.material3.Switch(
                     checked = deleteAfterDismiss,
                     onCheckedChange = { deleteAfterDismiss = it }
+                )
+            }
+
+            // Ephemeral Alarm toggle (long-press explains it)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Ephemeral Alarm (remove after dismiss)", style = MaterialTheme.typography.bodySmall)
+                AlertEphemeralButton(
+                    on = ephemeral,
+                    locked = daysOfWeek.isNotBlank(),
+                    onToggle = { ephemeral = !ephemeral }
                 )
             }
         }
@@ -652,14 +713,21 @@ private fun AddAlertForm(
             }
         }
 
-        // --- Sound (alarm / timer / notification) ---
+        // --- Sound (alarm / timer / notification): 🔊 button, picker while open ---
         if (alertHasSound(selectedType)) {
-            SoundPicker(
-                category = SoundCategory.fromAlertType(selectedType),
+            SoundToggleButton(
                 soundId = alertSound,
-                onSoundChange = { alertSound = it },
-                label = "Sound"
+                open = alertSoundOpen,
+                onToggle = { alertSoundOpen = !alertSoundOpen }
             )
+            if (alertSoundOpen) {
+                SoundPicker(
+                    category = SoundCategory.fromAlertType(selectedType),
+                    soundId = alertSound,
+                    onSoundChange = { alertSound = it },
+                    label = null
+                )
+            }
         }
 
         // --- Action buttons ---
@@ -692,6 +760,7 @@ private fun AddAlertForm(
                             else if (selectedType == "notification" && !useAbsoluteTime) notifUnit else null,
                         value = if (selectedType == "notification" && !useAbsoluteTime && direction != "weather") notifValue else null,
                         deleteAfterDismiss = if (selectedType == "alarm") deleteAfterDismiss else false,
+                        ephemeral = selectedType == "alarm" && ephemeral && daysOfWeek.isBlank(),
                         weatherCondition = if (selectedType == "notification" && direction == "weather") weatherCondition else null,
                         weatherThreshold = if (selectedType == "notification" && direction == "weather") weatherThreshold.toDoubleOrNull() else null,
                         sound = if (alertHasSound(selectedType)) alertSound else null
@@ -944,6 +1013,7 @@ private fun alertFromJson(o: JsonObject): AlertItem {
         unit = o.str("unit"),
         value = o.int("value"),
         deleteAfterDismiss = o.bool("delete_after_dismiss", "deleteAfterDismiss") ?: false,
+        ephemeral = o.bool("ephemeral") ?: false,
         weatherCondition = o.str("weather_condition", "weatherCondition"),
         weatherThreshold = o.prim("weather_threshold", "weatherThreshold")?.let { runCatching { it.asDouble }.getOrNull() },
         sound = o.str("sound"),
@@ -1011,6 +1081,10 @@ private fun alertToJson(item: AlertItem): JsonObject {
         }
     } else if (item.type == "alarm") {
         o.addProperty("enabled", item.enabled)
+    }
+    // Ephemeral Alarm flag (both formats); a repeating alarm is never ephemeral
+    if (item.type == "alarm") {
+        if (item.ephemeral && item.daysOfWeek.isNullOrBlank()) o.addProperty("ephemeral", true) else o.remove("ephemeral")
     }
     if (alertHasSound(item.type)) {
         if (item.sound.isNullOrBlank()) o.remove("sound") else o.addProperty("sound", item.sound)

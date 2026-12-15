@@ -333,7 +333,8 @@ fun TasksScreen(
                             TimelineView(
                                 tasks = filteredSortedTasks,
                                 onOpenEditor = { onNavigateToEditor(it) },
-                                viewModel = viewModel
+                                viewModel = viewModel,
+                                modifier = Modifier.padding(paddingValues)
                             )
                         }
                     }

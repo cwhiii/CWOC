@@ -27,7 +27,7 @@ When the user says "mobile," "on mobile," or "the mobile version," they ALWAYS m
 **When investigating any bug or unexpected behavior, get logs IMMEDIATELY.** Do not spend time guessing, theorizing, or tracing through code speculatively. Logs tell you what's actually happening. Guessing wastes time and context.
 
 **Debugging priority order:**
-1. **Get logs.** Tell the user to run: `bash /Users/cwhiii/Personal/Misc/Development/CWOC/fetch-logs.sh` — always provide the FULL ABSOLUTE PATH so they can copy-paste it directly. Never say just "bash fetch-logs.sh" without the full path.
+1. **Get logs.** Tell the user to run: `bash "/home/cwhiii/Sync/vault/Secondary Data/Development/CWOC/fetch-logs.sh"` — always provide the FULL ABSOLUTE PATH so they can copy-paste it directly. Never say just "bash fetch-logs.sh" without the full path.
 2. **Read the logs.** Look at what the server/client actually did — errors, counts, flow.
 3. **Only then** trace through code to understand WHY the logs show what they show.
 

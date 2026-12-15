@@ -38,8 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.cwoc.app.ui.components.PullToRefreshListScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -104,24 +103,9 @@ fun BadgesScreen(
 ) {
     val badges by viewModel.badges.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
     val isOffline by viewModel.isOffline.collectAsState()
     val use24HourTime by viewModel.use24HourTime.collectAsState()
     val error by viewModel.error.collectAsState()
-
-    val pullToRefreshState = rememberPullToRefreshState()
-
-    if (pullToRefreshState.isRefreshing) {
-        LaunchedEffect(true) {
-            viewModel.refresh()
-        }
-    }
-
-    LaunchedEffect(isRefreshing) {
-        if (!isRefreshing && pullToRefreshState.isRefreshing) {
-            pullToRefreshState.endRefresh()
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -150,10 +134,9 @@ fun BadgesScreen(
                 .padding(innerPadding)
                 .padding(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(pullToRefreshState.nestedScrollConnection)
+            PullToRefreshListScreen(
+                modifier = Modifier.fillMaxSize(),
+                onRefresh = { viewModel.refreshNow() }
             ) {
                 when {
                     isLoading && badges.isEmpty() -> {
@@ -176,10 +159,6 @@ fun BadgesScreen(
                     }
                 }
 
-                PullToRefreshContainer(
-                    state = pullToRefreshState,
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
             }
         }
     }

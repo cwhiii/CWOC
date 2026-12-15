@@ -269,6 +269,16 @@ fun buildOverviewRows(formState: ChitFormState, sourceTab: String? = null, tagNa
         ))
     }
 
+    // Attachments
+    val attachmentList = com.cwoc.app.ui.screens.editor.zones.parseAttachments(formState.attachments)
+    if (attachmentList.isNotEmpty()) {
+        val label = if (attachmentList.size == 1) "attachment" else "attachments"
+        rows.add(com.cwoc.app.ui.screens.editor.zones.OverviewRow(
+            icon = "📎",
+            text = "${attachmentList.size} $label: ${attachmentList.joinToString(", ") { it.filename }}",
+            targetZoneId = "attachmentsSection"
+        ))
+    }
     // Color
     if (!formState.color.isNullOrBlank() && formState.color != "transparent") {
         rows.add(com.cwoc.app.ui.screens.editor.zones.OverviewRow(

@@ -32,7 +32,7 @@ Deleting a sound is safe: anything that used it plays its default sound instead.
 Each kind has a **volume** slider (0–100 %). Alarms and timers also have **ramp-up**: Off, 5 s, 10 s, 30 s, 1 min, 2 min, or 5 min. With ramp-up on, the sound starts silent and rises to the chosen volume over that time. Preview uses the volume and ramp-up you've set.
 
 ## Choosing a Sound for One Alert
-Every alarm, timer, and notification has its own 🔊 **Sound** picker. "Default (…)" follows the default in [Settings → Sounds](/frontend/html/settings.html#sounds); pick any library sound to override it for that one alert. The picker appears in:
+Every alarm, timer, and notification has its own 🔊 button, so each one can use a different sound. The button is **greyed out** while the alert uses the default sound and **colored** once it has its own. Click it to show the sound picker (with ▶ preview); click it again to hide it. "Default (…)" follows the default in [Settings → Sounds](/frontend/html/settings.html#sounds); pick any library sound to override it for that one alert. The 🔊 button appears in:
 
 - The [Chit Editor](/editor) Alerts zone — alarms, timers, and notifications (see [Alerts Zone](/frontend/html/help.html#editor)).
 - The [Independent Alerts Board](/frontend/html/help.html#editor) — alarm and timer cards.

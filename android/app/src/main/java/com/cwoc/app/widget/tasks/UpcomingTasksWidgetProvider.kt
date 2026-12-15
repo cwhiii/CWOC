@@ -10,10 +10,7 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.cwoc.app.widget.refresh.WidgetLog
 
 /**
  * Upcoming Tasks widget — displays up to 5 ToDo/In Progress chits sorted by due date.
@@ -21,15 +18,16 @@ import kotlinx.coroutines.launch
  */
 class UpcomingTasksWidgetProvider : AppWidgetProvider() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "UpcomingTasks", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "UpcomingTasks", "onUpdate") {
             val tasks = WidgetDataProvider.getUpcomingTasks(context)
+            WidgetLog.log(context, "UpcomingTasks", "fetched ${tasks.size} items")
 
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_upcoming_tasks)
@@ -63,6 +61,7 @@ class UpcomingTasksWidgetProvider : AppWidgetProvider() {
                 }
 
                 appWidgetManager.updateAppWidget(widgetId, views)
+                WidgetLog.log(context, "UpcomingTasks", "updateAppWidget($widgetId) sent, rows=${minOf(tasks.size, 5)}")
             }
         }
     }

@@ -72,6 +72,7 @@ def _deserialize_chit_for_sync(chit: dict) -> dict:
     chit["email_read"] = bool(chit.get("email_read")) if chit.get("email_read") is not None else None
     chit["snoozed_until"] = chit.get("snoozed_until")
     chit["prerequisites"] = deserialize_json_field(chit.get("prerequisites"))
+    chit["attachments"] = deserialize_json_field(chit.get("attachments"))
     chit["checklist_autosave"] = bool(chit.get("checklist_autosave")) if chit.get("checklist_autosave") is not None else None
     chit["auto_complete_checklist"] = bool(chit.get("auto_complete_checklist")) if chit.get("auto_complete_checklist") is not None else None
     chit["has_unviewed_conflict"] = bool(chit.get("has_unviewed_conflict"))

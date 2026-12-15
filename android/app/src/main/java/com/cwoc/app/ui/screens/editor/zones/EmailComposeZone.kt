@@ -280,33 +280,43 @@ fun EmailComposeZone(
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
-                // ── Section 1: Address Header (scrollable top, capped at 40% zone height) ──
-                EmailAddressHeader(
-                    formState = formState,
-                    emailStatus = emailStatus,
-                    emailAccounts = emailAccounts,
-                    contactNames = contactNames,
-                    onFormUpdate = onFormUpdate,
-                    maxHeight = maxHeaderHeight
-                )
+                if (emailStatus == "draft") {
+                    // ── Section 1: Address Header (scrollable top, capped at 40% zone height) ──
+                    EmailAddressHeader(
+                        formState = formState,
+                        emailStatus = emailStatus,
+                        emailAccounts = emailAccounts,
+                        contactNames = contactNames,
+                        onFormUpdate = onFormUpdate,
+                        maxHeight = maxHeaderHeight
+                    )
 
-                // ── Section 2: Body (fills remaining space) ──
-                EmailBodySection(
-                    formState = formState,
-                    emailStatus = emailStatus,
-                    bodyTextFieldValue = bodyTextFieldValue,
-                    onBodyValueChange = { newValue ->
-                        bodyTextFieldValue = newValue
-                        // Sync back to formState
-                        onFormUpdate(formState.copy(emailBodyText = newValue.text.ifBlank { null }))
-                    },
-                    isPreviewMode = isPreviewMode,
-                    onExitPreview = { isPreviewMode = false },
-                    focusRequester = bodyFocusRequester,
-                    onFocusChanged = { focused -> isBodyFocused = focused },
-                    modifier = Modifier.weight(1f)
-                )
+                    // ── Section 2: Body (fills remaining space) ──
+                    EmailBodySection(
+                        formState = formState,
+                        emailStatus = emailStatus,
+                        bodyTextFieldValue = bodyTextFieldValue,
+                        onBodyValueChange = { newValue ->
+                            bodyTextFieldValue = newValue
+                            // Sync back to formState
+                            onFormUpdate(formState.copy(emailBodyText = newValue.text.ifBlank { null }))
+                        },
+                        isPreviewMode = isPreviewMode,
+                        onExitPreview = { isPreviewMode = false },
+                        focusRequester = bodyFocusRequester,
+                        onFocusChanged = { focused -> isBodyFocused = focused },
+                        modifier = Modifier.weight(1f)
+                    )
 
+                } else {
+                    // Received/sent: header and body share ONE scroll container so the header
+                    // scrolls away and the full message gets the whole zone width and height.
+                    ReadOnlyEmailContent(
+                        formState = formState,
+                        isPreviewMode = isPreviewMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 // ── Section 3: Bottom Toolbar (pinned above keyboard) ──
                 Box {
                     EmailBottomToolbar(
@@ -631,25 +641,72 @@ private fun DraftAddressHeader(
  */
 @Composable
 private fun ReadOnlyAddressHeader(formState: ChitFormState) {
+    // To is always collapsed behind an icon on the From line; tap to expand/collapse.
+    var showTo by remember { mutableStateOf(false) }
+    val hasTo = !formState.emailTo.isNullOrBlank()
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        ReadOnlyEmailField(label = "From", value = formState.emailFrom)
-        ReadOnlyEmailField(label = "To", value = formState.emailTo)
-        if (!formState.emailCc.isNullOrBlank()) {
-            ReadOnlyEmailField(label = "CC", value = formState.emailCc)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                ReadOnlyEmailField(label = "From", value = formState.emailFrom)
+            }
+            if (hasTo) {
+                IconButton(onClick = { showTo = !showTo }, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = if (showTo) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (showTo) "Hide To" else "Show To"
+                    )
+                }
+            }
         }
-        if (!formState.emailBcc.isNullOrBlank()) {
-            ReadOnlyEmailField(label = "BCC", value = formState.emailBcc)
+        if (hasTo && showTo) {
+            ReadOnlyEmailField(label = "To", value = formState.emailTo)
         }
+        ReadOnlyEmailField(label = "CC", value = formState.emailCc)
+        ReadOnlyEmailField(label = "BCC", value = formState.emailBcc)
         ReadOnlyEmailField(label = "Subject", value = formState.emailSubject)
-
         Spacer(modifier = Modifier.height(4.dp))
         HorizontalDivider(color = Color(0xFF8B5A2B), thickness = 1.dp)
     }
 }
-
+/**
+ * Received/sent email viewer: one vertical scroll holding the header block and the full body,
+ * so the header (From/To/CC/Subject) scrolls out of view and leaves the screen to the message.
+ * The body WebView wraps to its full content height and the outer column does the scrolling.
+ */
+@Composable
+private fun ReadOnlyEmailContent(
+    formState: ChitFormState,
+    isPreviewMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+    ) {
+        ReadOnlyAddressHeader(formState = formState)
+        val html = formState.emailBodyHtml
+        if (!html.isNullOrBlank() && isPreviewMode) {
+            EmailHtmlWebView(html = html, modifier = Modifier.fillMaxWidth())
+        } else {
+            val text = formState.emailBodyText?.ifBlank { null }
+                ?: html?.takeIf { it.isNotBlank() }?.let { stripHtmlForDisplay(it) }
+                ?: formState.note
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFF1A1208),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+            )
+        }
+    }
+}
 // ─── Body Section ───────────────────────────────────────────────────────────────
 
 /**
@@ -1270,7 +1327,7 @@ private fun DiscardConfirmationDialog(
  * Features:
  * - HTML sanitization (removes script, iframe, object, embed, form tags)
  * - Links open in device browser
- * - Auto-resize WebView height (clamped 200-800dp)
+ * - WebView wraps to full content height; the parent scroll container scrolls
  * - Uses base64 encoding for robust HTML loading (handles special characters)
  */
 @Composable
@@ -1278,8 +1335,6 @@ private fun EmailHtmlWebView(
     html: String,
     modifier: Modifier = Modifier
 ) {
-    val density = LocalDensity.current
-    var webViewHeight by remember { mutableIntStateOf(200) }
 
     // Sanitize and wrap HTML in a basic document structure
     val wrappedHtml = remember(html) {
@@ -1288,7 +1343,7 @@ private fun EmailHtmlWebView(
             append("<!DOCTYPE html><html><head>")
             append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0\">")
             append("<style>")
-            append("body { margin: 0; padding: 8px; font-family: sans-serif; font-size: 14px; ")
+            append("body { margin: 0; padding: 4px 0; font-family: sans-serif; font-size: 16px; ")
             append("word-wrap: break-word; overflow-wrap: break-word; color: #1a1208; }")
             append("img { max-width: 100%; height: auto; }")
             append("table { max-width: 100%; }")
@@ -1308,10 +1363,7 @@ private fun EmailHtmlWebView(
         )
     }
 
-    Box(
-        modifier = modifier
-            .heightIn(min = 200.dp, max = 800.dp)
-    ) {
+    Box(modifier = modifier) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
@@ -1335,30 +1387,15 @@ private fun EmailHtmlWebView(
                             }
                             return true
                         }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            view?.let { wv ->
-                                val contentHeightPx = wv.contentHeight
-                                if (contentHeightPx > 0) {
-                                    val heightDp = with(density) {
-                                        contentHeightPx.toDp().value.toInt()
-                                    }
-                                    webViewHeight = heightDp.coerceIn(200, 800)
-                                }
-                            }
-                        }
                     }
-
                     loadData(base64Html, "text/html; charset=UTF-8", "base64")
                 }
             },
             update = { webView ->
                 webView.loadData(base64Html, "text/html; charset=UTF-8", "base64")
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(webViewHeight.dp)
+            // WebView wraps to its full content height; the parent column does the scrolling
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

@@ -11,11 +11,8 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
+import com.cwoc.app.widget.refresh.WidgetLog
 import com.cwoc.app.widget.refresh.WidgetDayCount
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -30,7 +27,6 @@ import java.time.temporal.TemporalAdjusters
  */
 class WeeklyOverviewWidgetProvider : AppWidgetProvider() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
         private const val ACCENT_COLOR = 0xFF6b4e31.toInt()
@@ -61,15 +57,17 @@ class WeeklyOverviewWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "WeeklyOverview", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "WeeklyOverview", "onUpdate") {
             // Auth guard
             if (!WidgetDataProvider.isLoggedIn(context)) {
+                WidgetLog.log(context, "WeeklyOverview", "not logged in → auth guard")
                 appWidgetIds.forEach { widgetId ->
                     val views = RemoteViews(context.packageName, R.layout.widget_weekly_overview)
                     showAuthGuard(views)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
-                return@launch
+                return@runAsync
             }
 
             // Determine week start date based on user's preference
@@ -78,6 +76,7 @@ class WeeklyOverviewWidgetProvider : AppWidgetProvider() {
 
             // Fetch chit counts for the 7-day range
             val dayCounts = WidgetDataProvider.getWeeklyCounts(context, weekStartStr)
+            WidgetLog.log(context, "WeeklyOverview", "weekStart=$weekStartStr dayCounts=${dayCounts.size} counts=${dayCounts.map { it.chitCount }}")
 
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_weekly_overview)
@@ -95,10 +94,15 @@ class WeeklyOverviewWidgetProvider : AppWidgetProvider() {
                 }
 
                 appWidgetManager.updateAppWidget(widgetId, views)
+                WidgetLog.log(context, "WeeklyOverview", "updateAppWidget($widgetId) sent")
             }
 
             // Schedule week rollover alarm
-            scheduleWeekRollover(context, weekStartDate)
+            try {
+                scheduleWeekRollover(context, weekStartDate)
+            } catch (e: Exception) {
+                WidgetLog.error(context, "WeeklyOverview", "scheduleWeekRollover", e)
+            }
         }
     }
 

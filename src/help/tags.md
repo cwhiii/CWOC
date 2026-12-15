@@ -10,6 +10,7 @@ Tags organize chits into categories. They support a hierarchical tree structure 
 ## Tag Features
 
 - **Hierarchical** — Use `/` to create nested tags. Filtering by a parent tag includes all children
+- **Parents are real tags** — Saving `Work/Projects/Alpha` also creates `Work` and `Work/Projects` as ordinary tags that you can edit, recolor, share or delete like any other. Deleting a parent also deletes its children
 - **Favorites** — Star tags to pin them to the top of filter lists
 - **System tags** — Auto-assigned based on chit properties (Calendar, Tasks, Notes, Checklists, Alerts, Projects, Habits)
 - **User tags** — Created and managed in [Settings → Tag Editor](/frontend/html/settings.html#tags)
@@ -20,6 +21,7 @@ Tags organize chits into categories. They support a hierarchical tree structure 
 - Create new tags at any level
 - Edit tag names
 - Delete tags (removes from all chits)
+- **Merge into another tag** — Open a tag, press the small **Merge** button, and pick a target tag. Every chit with this tag moves to the target, sub-tags move under the target (combined with same-named ones already there), and this tag is removed
 - Mark tags as favorites
 - "+" button to add child tags under any parent
 

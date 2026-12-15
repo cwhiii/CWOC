@@ -470,6 +470,8 @@ private fun EmailAccountEditDialog(
     var smtpPort by remember { mutableStateOf(account.smtpPort) }
     var username by remember { mutableStateOf(account.username) }
     var password by remember { mutableStateOf(account.password) }
+    // This inbox's new-mail sound ("" = the email default)
+    var sound by remember { mutableStateOf(account.sound) }
 
     // Test connection state
     var testState by remember { mutableStateOf(EmailTestConnectionUiState()) }

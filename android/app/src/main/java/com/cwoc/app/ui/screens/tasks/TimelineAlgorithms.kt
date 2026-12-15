@@ -1,10 +1,6 @@
 package com.cwoc.app.ui.screens.tasks
 
 import com.cwoc.app.data.local.entity.ChitEntity
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 
 /**
  * Dependency graph representation with forward and reverse adjacency maps.
@@ -41,16 +37,11 @@ enum class ChangeType { ADD, REMOVE }
 enum class TimelineOrderMode { BY_DATE, BY_DEPENDENCY }
 
 /**
- * Pure Kotlin object containing all timeline graph algorithms.
+ * Pure Kotlin object containing the timeline graph algorithms (graph, depths, cycles,
+ * critical path, visibility filter). Layout lives in [TimelineLayoutEngine].
  * No Android dependencies — suitable for direct unit testing.
  */
 object TimelineAlgorithms {
-
-    private const val NODE_WIDTH = 120f
-    private const val NODE_HEIGHT = 60f
-    private const val HORIZONTAL_SPACING = 160f
-    private const val VERTICAL_SPACING = 80f
-    private const val LANE_GAP = 100f
 
     /**
      * Build a dependency graph from a list of chits.
@@ -174,158 +165,81 @@ object TimelineAlgorithms {
     }
 
     /**
-     * Compute the critical path — the longest dependency chain from any root to any leaf.
-     * Returns the set of node IDs on the longest path.
-     * If multiple paths tie for longest, returns one of them.
+     * Compute the critical path — port of the web's _tlCriticalPath (main-timeline-algo.js).
+     * Longest root→leaf chain by edge count (Kahn order); ties keep ALL tied predecessors.
+     * Returns empty when the graph has no edges.
      */
     fun criticalPath(chits: List<ChitEntity>): Set<String> {
         if (chits.isEmpty()) return emptySet()
-
         val graph = buildGraph(chits)
-        val chitIds = chits.map { it.id }.toSet()
+        if (graph.forward.values.all { it.isEmpty() }) return emptySet()
 
-        // Find roots (no prerequisites)
-        val roots = chitIds.filter { id ->
-            (graph.reverse[id] ?: emptyList()).isEmpty()
-        }
+        val dist = HashMap<String, Int>()
+        val predecessor = HashMap<String, MutableList<String>>()
+        val inDegree = HashMap<String, Int>()
+        val queue = ArrayDeque<String>()
 
-        if (roots.isEmpty()) return emptySet()
-
-        // Find longest path using DFS from each root, tracking the actual path
-        var longestPath = listOf<String>()
-
-        fun dfs(nodeId: String, currentPath: List<String>) {
-            val newPath = currentPath + nodeId
-            val dependents = graph.forward[nodeId] ?: emptyList()
-
-            if (dependents.isEmpty()) {
-                // Leaf node — check if this is the longest path
-                if (newPath.size > longestPath.size) {
-                    longestPath = newPath
-                }
-            } else {
-                for (dependent in dependents) {
-                    // Avoid revisiting (shouldn't happen in a DAG, but safety check)
-                    if (dependent !in currentPath) {
-                        dfs(dependent, newPath)
-                    }
-                }
+        for (chit in chits) {
+            val prereqCount = graph.reverse[chit.id]?.size ?: 0
+            inDegree[chit.id] = prereqCount
+            if (prereqCount == 0) {
+                dist[chit.id] = 0
+                predecessor[chit.id] = mutableListOf()
+                queue.add(chit.id)
             }
         }
 
-        for (root in roots) {
-            dfs(root, emptyList())
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val currentDist = dist[current] ?: 0
+            for (dep in graph.forward[current] ?: emptyList()) {
+                val newDist = currentDist + 1
+                val existing = dist[dep]
+                if (existing == null || newDist > existing) {
+                    dist[dep] = newDist
+                    predecessor[dep] = mutableListOf(current)
+                } else if (newDist == existing) {
+                    predecessor.getOrPut(dep) { mutableListOf() }.add(current)
+                }
+                val deg = (inDegree[dep] ?: 1) - 1
+                inDegree[dep] = deg
+                if (deg == 0) queue.add(dep)
+            }
         }
 
-        // If no paths found (all isolated nodes), return the first node
-        if (longestPath.isEmpty() && chits.isNotEmpty()) {
-            return setOf(chits.first().id)
-        }
+        val maxDist = dist.values.maxOrNull() ?: 0
+        if (maxDist == 0) return emptySet()
 
-        return longestPath.toSet()
+        var endNodes = dist.filter { (id, d) ->
+            d == maxDist && (graph.forward[id] ?: emptyList()).isEmpty()
+        }.keys.toList()
+        if (endNodes.isEmpty()) endNodes = dist.filter { it.value == maxDist }.keys.toList()
+
+        val critical = LinkedHashSet<String>()
+        val trace = ArrayDeque<String>()
+        for (id in endNodes) { critical.add(id); trace.add(id) }
+        while (trace.isNotEmpty()) {
+            val node = trace.removeFirst()
+            for (pred in predecessor[node] ?: emptyList<String>()) {
+                if (critical.add(pred)) trace.add(pred)
+            }
+        }
+        return critical
     }
 
     /**
-     * Layout nodes by date: dated tasks positioned by their effective date on x-axis,
-     * undated tasks in a separate lane below.
-     *
-     * Dated lane: x = proportional to date within the date range, y = stacked vertically
-     * Undated lane: x = evenly distributed, y = below the dated lane
+     * Visibility filter — port of the web's displayTimelineView filtering:
+     * only chits with a status; Complete/Rejected chits are hidden unless they
+     * take part in a dependency (have prerequisites or are a prerequisite).
      */
-    fun layoutByDate(chits: List<ChitEntity>, canvasWidth: Float): Map<String, NodePosition> {
-        if (chits.isEmpty()) return emptyMap()
-
-        val positions = mutableMapOf<String, NodePosition>()
-
-        // Separate dated and undated chits
-        val dated = chits.filter { getEffectiveDate(it) != null }
-        val undated = chits.filter { getEffectiveDate(it) == null }
-
-        // Layout dated chits
-        if (dated.isNotEmpty()) {
-            val dates = dated.mapNotNull { getEffectiveDate(it) }
-            val minDate = dates.min()
-            val maxDate = dates.max()
-            val dateRange = ChronoUnit.DAYS.between(minDate, maxDate).toFloat().coerceAtLeast(1f)
-
-            // Usable width with padding
-            val padding = NODE_WIDTH
-            val usableWidth = (canvasWidth - 2 * padding).coerceAtLeast(NODE_WIDTH)
-
-            // Group by date to stack vertically
-            val dateGroups = dated.groupBy { getEffectiveDate(it) }
-            for ((date, group) in dateGroups) {
-                if (date == null) continue
-                val dayOffset = ChronoUnit.DAYS.between(minDate, date).toFloat()
-                val x = padding + (dayOffset / dateRange) * usableWidth
-
-                for ((index, chit) in group.withIndex()) {
-                    val y = VERTICAL_SPACING + index * (NODE_HEIGHT + VERTICAL_SPACING / 2)
-                    positions[chit.id] = NodePosition(x = x, y = y, lane = "dated")
-                }
-            }
+    fun visibleTimelineTasks(chits: List<ChitEntity>): List<ChitEntity> {
+        val withStatus = chits.filter { !it.status.isNullOrBlank() }
+        val graph = buildGraph(withStatus)
+        return withStatus.filter { chit ->
+            val status = (chit.status ?: "").lowercase().replace(Regex("\\s+"), "")
+            if (status != "complete" && status != "rejected") return@filter true
+            (graph.forward[chit.id]?.isNotEmpty() == true) || (graph.reverse[chit.id]?.isNotEmpty() == true)
         }
-
-        // Layout undated chits in a separate lane below
-        if (undated.isNotEmpty()) {
-            val datedMaxY = positions.values.maxOfOrNull { it.y + NODE_HEIGHT } ?: 0f
-            val undatedStartY = datedMaxY + LANE_GAP
-
-            val padding = NODE_WIDTH
-            val usableWidth = (canvasWidth - 2 * padding).coerceAtLeast(NODE_WIDTH)
-            val spacing = if (undated.size > 1) {
-                usableWidth / (undated.size - 1).toFloat()
-            } else {
-                0f
-            }
-
-            for ((index, chit) in undated.withIndex()) {
-                val x = if (undated.size == 1) {
-                    canvasWidth / 2f
-                } else {
-                    padding + index * spacing
-                }
-                positions[chit.id] = NodePosition(x = x, y = undatedStartY, lane = "undated")
-            }
-        }
-
-        return positions
-    }
-
-    /**
-     * Layout nodes by dependency depth: roots at left, leaves at right.
-     * Nodes at the same depth are stacked vertically.
-     */
-    fun layoutByDependency(chits: List<ChitEntity>, canvasWidth: Float): Map<String, NodePosition> {
-        if (chits.isEmpty()) return emptyMap()
-
-        val depths = computeDepths(chits)
-        val positions = mutableMapOf<String, NodePosition>()
-
-        val maxDepth = depths.values.maxOrNull() ?: 0
-
-        // Usable width with padding
-        val padding = NODE_WIDTH
-        val usableWidth = (canvasWidth - 2 * padding).coerceAtLeast(NODE_WIDTH)
-        val horizontalStep = if (maxDepth > 0) {
-            usableWidth / maxDepth.toFloat()
-        } else {
-            0f
-        }
-
-        // Group by depth for vertical stacking
-        val depthGroups = chits.groupBy { depths[it.id] ?: 0 }
-
-        for ((depth, group) in depthGroups) {
-            val x = padding + depth * horizontalStep
-
-            for ((index, chit) in group.withIndex()) {
-                val y = VERTICAL_SPACING + index * (NODE_HEIGHT + VERTICAL_SPACING / 2)
-                positions[chit.id] = NodePosition(x = x, y = y, lane = "dependency")
-            }
-        }
-
-        return positions
     }
 
     /**
@@ -336,34 +250,5 @@ object TimelineAlgorithms {
         val prereqs = graph.reverse[nodeId] ?: emptyList()
         val dependents = graph.forward[nodeId] ?: emptyList()
         return (prereqs + dependents).toSet()
-    }
-
-    /**
-     * Extract the effective date from a chit for timeline positioning.
-     * Priority: startDatetime > dueDatetime > endDatetime
-     */
-    private fun getEffectiveDate(chit: ChitEntity): LocalDate? {
-        val dateStr = chit.startDatetime ?: chit.dueDatetime ?: chit.endDatetime ?: return null
-        return try {
-            // Try ISO datetime format first (e.g., "2024-01-15T10:00:00")
-            LocalDateTime.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE_TIME).toLocalDate()
-        } catch (_: Exception) {
-            try {
-                // Try date-only format (e.g., "2024-01-15")
-                LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
-            } catch (_: Exception) {
-                try {
-                    // Try with offset (e.g., "2024-01-15T10:00:00Z" or "2024-01-15T10:00:00+05:00")
-                    LocalDateTime.parse(
-                        dateStr.substringBefore('Z').substringBefore('+').let {
-                            if (it.indexOf('-', startIndex = 11) != -1) it.substringBeforeLast('-') else it
-                        },
-                        DateTimeFormatter.ISO_LOCAL_DATE_TIME
-                    ).toLocalDate()
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }
     }
 }

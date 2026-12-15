@@ -24,6 +24,7 @@ var cwocTagModal = (function() {
   var _isNewTag = false;
   var _onSave = null;           // Callback: function(tagData, oldName)
   var _onDelete = null;         // Callback: function(tagName)
+  var _onMerge = null;          // Callback: function(sourceId, targetId)
   var _onClose = null;          // Callback: function()
   var _injected = false;
 
@@ -66,7 +67,7 @@ var cwocTagModal = (function() {
 
   var _modalHTML = `
     <div class="modal" id="cwoc-tag-modal" style="display:none;">
-      <div class="modal-content" style="text-align:left;max-width:450px;">
+      <div class="modal-content" style="text-align:left;max-width:760px;width:95%;">
         <h3 style="text-align:center;" id="cwoc-tag-modal-title">Edit Tag</h3>
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
           <span id="cwoc-tag-modal-fav" style="font-size:1.4em;cursor:pointer;color:#999;flex-shrink:0;" title="Favorite this Tag">☆</span>
@@ -90,14 +91,30 @@ var cwocTagModal = (function() {
         </div>
 
         <!-- Colors -->
+        <div style="display:flex;gap:20px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:260px;">
         <label for="cwoc-tag-modal-bg-color" style="margin-top:10px;">Background Color:</label>
         <input type="color" id="cwoc-tag-modal-bg-color" value="#d4c4b0" />
         <div id="cwoc-tag-modal-bg-swatches" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;"></div>
+          </div>
+          <div style="flex:1;min-width:260px;">
         <label for="cwoc-tag-modal-fg-color">Font Color:</label>
         <input type="color" id="cwoc-tag-modal-fg-color" value="#5c3317" />
         <div id="cwoc-tag-modal-fg-swatches" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;"></div>
+          </div>
+        </div>
         <div id="cwoc-tag-modal-preview" style="display:inline-block;padding:4px 12px;border-radius:4px;font-size:1em;margin:8px 0;font-family:'Lora', Georgia, serif;">Preview</div>
 
+        <!-- Merge (collapsed until the Merge button is pressed) -->
+        <div id="cwoc-tag-modal-merge-panel" style="display:none;margin-top:12px;padding-top:10px;border-top:1px solid rgba(139,90,43,0.3);">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <label for="cwoc-tag-modal-merge-target" style="margin:0;">Merge into:</label>
+            <select id="cwoc-tag-modal-merge-target" style="flex:1;min-width:120px;">
+              <option value="">— Select Tag —</option>
+            </select>
+            <button type="button" id="cwoc-tag-modal-merge-confirm-btn" class="standard-button" style="flex-shrink:0;">Merge</button>
+          </div>
+        </div>
         <!-- Buttons -->
         <div style="display:flex;align-items:center;gap:8px;margin-top:12px;">
           <button id="cwoc-tag-modal-save-btn" class="standard-button">
@@ -105,6 +122,9 @@ var cwocTagModal = (function() {
           </button>
           <button id="cwoc-tag-modal-cancel-btn" class="standard-button">
             <i class="fas fa-times"></i> Cancel
+          </button>
+          <button type="button" id="cwoc-tag-modal-merge-btn" class="standard-button" title="Merge this tag into another tag">
+            <i class="fas fa-code-merge"></i> Merge
           </button>
           <span style="flex:1;"></span>
           <button id="cwoc-tag-modal-delete-btn" class="standard-button" style="background:#a0522d;color:#fdf5e6;">
@@ -143,6 +163,10 @@ var cwocTagModal = (function() {
     if (saveBtn) saveBtn.addEventListener('click', _handleSave);
     if (cancelBtn) cancelBtn.addEventListener('click', close);
     if (deleteBtn) deleteBtn.addEventListener('click', _handleDelete);
+    var mergeBtn = document.getElementById('cwoc-tag-modal-merge-btn');
+    if (mergeBtn) mergeBtn.addEventListener('click', _toggleMergePanel);
+    var mergeConfirmBtn = document.getElementById('cwoc-tag-modal-merge-confirm-btn');
+    if (mergeConfirmBtn) mergeConfirmBtn.addEventListener('click', _handleMerge);
     if (favStar) favStar.addEventListener('click', _toggleFavorite);
     if (shareAddBtn) shareAddBtn.addEventListener('click', _addShare);
 
@@ -176,6 +200,7 @@ var cwocTagModal = (function() {
    *   tagId — Tag_ID (UUID) of the tag to edit (preferred over tagName for lookup)
    *   onSave(tagData, oldName) — called after save with { name, color, fontColor, favorite }
    *   onDelete(tagName) — called after delete
+   *   onMerge(sourceId, targetId) — called after this tag is merged into another
    *   onClose() — called when modal closes
    *   allTags — array of all tag objects (for swatch colors); if omitted, loads from settings
    *   tagData — { color, fontColor, favorite } overrides for new tags
@@ -185,6 +210,7 @@ var cwocTagModal = (function() {
     opts = opts || {};
     _onSave = opts.onSave || null;
     _onDelete = opts.onDelete || null;
+    _onMerge = opts.onMerge || null;
     _onClose = opts.onClose || null;
 
     var title = document.getElementById('cwoc-tag-modal-title');
@@ -215,6 +241,7 @@ var cwocTagModal = (function() {
       };
       if (title) title.textContent = 'Create Tag';
       if (deleteBtn) deleteBtn.style.display = 'none';
+      _setMergeVisible(false);
     } else {
       // Look up by ID first (preferred), fall back to name
       var existing = null;
@@ -237,6 +264,7 @@ var cwocTagModal = (function() {
       };
       if (title) title.textContent = 'Edit Tag';
       if (deleteBtn) deleteBtn.style.display = '';
+      _populateMergeTargets(allTags);
     }
 
     // Populate fields
@@ -364,6 +392,80 @@ var cwocTagModal = (function() {
     close();
   }
 
+  // ── Merge ──────────────────────────────────────────────────────────────────
+  /** Show/hide the Merge button (existing tags only) and collapse its panel. */
+  function _setMergeVisible(visible) {
+    var btn = document.getElementById('cwoc-tag-modal-merge-btn');
+    var panel = document.getElementById('cwoc-tag-modal-merge-panel');
+    if (btn) btn.style.display = (visible && _editingTagId) ? '' : 'none';
+    if (panel) panel.style.display = 'none';
+  }
+  /** Expand or collapse the merge target picker. */
+  function _toggleMergePanel() {
+    var panel = document.getElementById('cwoc-tag-modal-merge-panel');
+    if (!panel) return;
+    panel.style.display = (panel.style.display === 'none') ? '' : 'none';
+  }
+  /** Fill the merge dropdown with every tag except this one and its sub-tags. */
+  function _populateMergeTargets(allTags) {
+    var select = document.getElementById('cwoc-tag-modal-merge-target');
+    if (!select) return;
+    select.innerHTML = '<option value="">— Select Tag —</option>';
+    var ownName = (_currentTagName || '').toLowerCase();
+    allTags.filter(function(t) {
+      if (!t.id || t.id === _editingTagId) return false;
+      return !(t.name || '').toLowerCase().startsWith(ownName + '/');
+    }).sort(function(a, b) {
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    }).forEach(function(t) {
+      var opt = document.createElement('option');
+      opt.value = t.id;
+      opt.textContent = t.name;
+      select.appendChild(opt);
+    });
+    _setMergeVisible(true);
+  }
+  async function _handleMerge() {
+    var select = document.getElementById('cwoc-tag-modal-merge-target');
+    var targetId = select ? select.value : '';
+    if (!_editingTagId || !targetId) {
+      cwocToast('Select a tag to merge into.', 'info');
+      return;
+    }
+    var targetName = select.options[select.selectedIndex].textContent;
+    var sourceId = _editingTagId;
+    var sourceName = _currentTagName;
+    var confirmed = await cwocConfirm(
+      'Merge "' + sourceName + '" into "' + targetName + '"? All chits tagged "' + sourceName +
+      '" (and its sub-tags) will move to "' + targetName + '", and "' + sourceName + '" will be removed.',
+      { title: 'Merge Tags', confirmLabel: 'Merge' });
+    if (!confirmed) return;
+    try {
+      var resp = await fetch('/api/tags/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source_id: sourceId, target_id: targetId }),
+      });
+      if (!resp.ok) {
+        var detail = '';
+        try { detail = await resp.text(); } catch (e2) { /* ignore */ }
+        console.error('[cwocTagModal] merge failed: source=' + sourceId + ' target=' + targetId +
+          ' status=' + resp.status + ' body=' + detail);
+        cwocToast('Failed to merge tags.', 'error');
+        return;
+      }
+      var result = await resp.json();
+      console.log('[cwocTagModal] merge ok: source=' + sourceId + ' target=' + targetId, result);
+      cwocToast('Merged "' + sourceName + '" into "' + targetName + '" (' + result.chits_updated + ' chit(s) updated).', 'success');
+      _invalidateSettingsCache();
+      if (typeof loadAllTags === 'function') await loadAllTags();
+      if (_onMerge) _onMerge(sourceId, targetId);
+      close();
+    } catch (e) {
+      console.error('[cwocTagModal] merge error: source=' + sourceId + ' target=' + targetId + ' ' + e.message, e.stack);
+      cwocToast('Failed to merge tags.', 'error');
+    }
+  }
   // ── Favorite Toggle ────────────────────────────────────────────────────────
 
   function _toggleFavorite() {

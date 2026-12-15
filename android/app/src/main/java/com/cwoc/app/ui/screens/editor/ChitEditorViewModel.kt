@@ -59,6 +59,7 @@ class ChitEditorViewModel @Inject constructor(
     private val apiService: CwocApiService,
     private val settingsRepository: SettingsRepository,
     private val notificationScheduler: NotificationScheduler,
+    private val syncEngine: com.cwoc.app.data.sync.SyncEngine,
     val okHttpClient: okhttp3.OkHttpClient,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -307,6 +308,52 @@ class ChitEditorViewModel @Inject constructor(
             }
             _isLoading.value = false
         }
+    }
+
+    /**
+     * Called after pull-to-refresh synced the local DB. Reloads the chit from Room
+     * so server-side changes (e.g. attachments added on the web) appear.
+     *
+     * - No unsaved edits → full reload of form + saved snapshot.
+     * - Unsaved edits → edits are kept; only attachments are taken from the server
+     *   when the user hasn't changed them locally (attachments are uploaded straight
+     *   to the server, so the server copy is authoritative).
+     *
+     * @return true if the full chit was reloaded, false if local edits were kept.
+     */
+    suspend fun reloadAfterRefresh(): Boolean {
+        if (isNew) return true
+        val entity = chitDao.getById(chitId!!)
+        if (entity == null) {
+            android.util.Log.e("CWOC_PTR", "Editor reload: chit $chitId not found in Room after sync")
+            syncEngine.reportLog("[PTR] editor reload: chit $chitId NOT FOUND in Room after sync", "error")
+            return true
+        }
+        val fresh = entity.toFormState()
+        val current = _formState.value
+        val saved = _savedState.value
+        syncEngine.reportLog(
+            "[PTR] editor reload: chit=$chitId roomSyncVersion=${entity.syncVersion} roomModified=${entity.modifiedDatetime} " +
+                "roomIsDirty=${entity.isDirty} roomDirtyFields=${entity.dirtyFields} formDirty=${isDirty.value} " +
+                "roomAttachments=${entity.attachments?.take(600)} formAttachments=${current.attachments?.take(600)}"
+        )
+        if (!isDirty.value) {
+            originalEntity = entity
+            _formState.value = fresh
+            _savedState.value = fresh
+            _showConflictBanner.value = entity.hasUnviewedConflict
+            _conflictFields.value = parseConflictFields(entity.conflictFields)
+            android.util.Log.d("CWOC_PTR", "Editor reload: chit $chitId reloaded from Room")
+            syncEngine.reportLog("[PTR] editor reload: chit $chitId fully reloaded from Room")
+            return true
+        }
+        if (current.attachments == saved.attachments) {
+            _formState.value = current.copy(attachments = fresh.attachments)
+            _savedState.value = saved.copy(attachments = fresh.attachments)
+        }
+        android.util.Log.d("CWOC_PTR", "Editor reload: chit $chitId has unsaved edits — kept them, refreshed attachments only")
+        syncEngine.reportLog("[PTR] editor reload: chit $chitId had unsaved edits; kept them, attachments ${if (current.attachments == saved.attachments) "refreshed" else "NOT refreshed (changed locally)"}")
+        return false
     }
 
     /**
@@ -992,6 +1039,115 @@ class ChitEditorViewModel @Inject constructor(
             _isSaved.value = true
         }
     }
+
+    // ─── Attachment removal with Undo (matches web _deleteAttachment) ───────────
+    /**
+     * An attachment removed from the list but not yet deleted on the server.
+     * The editor shows an UndoToast for it; when the countdown expires the
+     * server delete runs, Undo puts the entry back.
+     */
+    data class PendingAttachmentRemoval(
+        val key: Long,
+        val attachmentId: String,
+        val filename: String,
+        val index: Int,
+        val entry: Map<String, Any?>,
+        val serverDelete: suspend () -> Boolean
+    )
+
+    private val _pendingAttachmentRemoval = MutableStateFlow<PendingAttachmentRemoval?>(null)
+    val pendingAttachmentRemoval: StateFlow<PendingAttachmentRemoval?> = _pendingAttachmentRemoval.asStateFlow()
+
+    /** Outlives the ViewModel so a removal still commits if the editor closes mid-countdown. */
+    private val detachedScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    private fun parseAttachmentEntries(json: String?): MutableList<Map<String, Any?>> {
+        if (json.isNullOrBlank() || json == "null") return mutableListOf()
+        return try {
+            Gson().fromJson<MutableList<Map<String, Any?>>>(json, object : TypeToken<MutableList<Map<String, Any?>>>() {}.type)
+                ?: mutableListOf()
+        } catch (e: Exception) {
+            android.util.Log.e("CWOC_ATTACH", "parseAttachmentEntries failed for chit=${_formState.value.id}: ${e.message} json=${json.take(300)}", e)
+            mutableListOf()
+        }
+    }
+
+    private fun attachmentsToJson(list: List<Map<String, Any?>>): String? =
+        if (list.isEmpty()) null else Gson().toJson(list)
+
+    /**
+     * Removes an attachment from the list and starts the Undo countdown.
+     * A removal already counting down is committed first (one toast at a time).
+     */
+    fun removeAttachmentWithUndo(attachmentId: String, filename: String, serverDelete: suspend () -> Boolean) {
+        _pendingAttachmentRemoval.value?.let { commitAttachmentRemoval() }
+        val current = _formState.value
+        val list = parseAttachmentEntries(current.attachments)
+        val index = list.indexOfFirst { it["id"] == attachmentId }
+        android.util.Log.d("CWOC_ATTACH", "Remove requested: chit=${current.id} attachment=$attachmentId filename=$filename index=$index listSize=${list.size}")
+        if (index < 0) {
+            android.util.Log.e("CWOC_ATTACH", "Remove requested for attachment $attachmentId not in list of chit ${current.id}")
+            return
+        }
+        val entry = list.removeAt(index)
+        _formState.value = current.copy(attachments = attachmentsToJson(list))
+        _pendingAttachmentRemoval.value = PendingAttachmentRemoval(
+            key = System.nanoTime(),
+            attachmentId = attachmentId,
+            filename = filename,
+            index = index,
+            entry = entry,
+            serverDelete = serverDelete
+        )
+    }
+
+    /** Undo: put the removed attachment back at its original position. */
+    fun undoAttachmentRemoval() {
+        val pending = _pendingAttachmentRemoval.value ?: return
+        _pendingAttachmentRemoval.value = null
+        val current = _formState.value
+        val list = parseAttachmentEntries(current.attachments)
+        list.add(minOf(pending.index, list.size), pending.entry)
+        _formState.value = current.copy(attachments = attachmentsToJson(list))
+        android.util.Log.d("CWOC_ATTACH", "Remove undone: chit=${current.id} attachment=${pending.attachmentId} restoredAt=${minOf(pending.index, list.size - 1)}")
+    }
+
+    /**
+     * Countdown expired (or the editor is closing): delete on the server. On success
+     * the saved snapshot drops the entry too, since the server already removed it.
+     */
+    fun commitAttachmentRemoval() {
+        val pending = _pendingAttachmentRemoval.value ?: return
+        _pendingAttachmentRemoval.value = null
+        val chitId = _formState.value.id
+        android.util.Log.d("CWOC_ATTACH", "Committing server delete: chit=$chitId attachment=${pending.attachmentId}")
+        detachedScope.launch {
+            val ok = try {
+                pending.serverDelete()
+            } catch (e: Exception) {
+                android.util.Log.e("CWOC_ATTACH", "Server delete threw: chit=$chitId attachment=${pending.attachmentId}: ${e.message}", e)
+                false
+            }
+            if (ok) {
+                val saved = _savedState.value
+                val savedList = parseAttachmentEntries(saved.attachments).filter { it["id"] != pending.attachmentId }
+                _savedState.value = saved.copy(attachments = attachmentsToJson(savedList))
+                android.util.Log.d("CWOC_ATTACH", "Server delete OK: chit=$chitId attachment=${pending.attachmentId}")
+                syncEngine.reportLog("[ATTACH] app deleted attachment ${pending.attachmentId} (${pending.filename}) on chit $chitId")
+            } else {
+                android.util.Log.e("CWOC_ATTACH", "Server delete FAILED: chit=$chitId attachment=${pending.attachmentId}")
+                syncEngine.reportLog("[ATTACH] app delete FAILED for attachment ${pending.attachmentId} (${pending.filename}) on chit $chitId", "error")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    _attachmentDeleteFailed.value = pending.filename
+                }
+            }
+        }
+    }
+
+    /** Filename of the last attachment whose server delete failed (editor shows a toast, then clears it). */
+    private val _attachmentDeleteFailed = MutableStateFlow<String?>(null)
+    val attachmentDeleteFailed: StateFlow<String?> = _attachmentDeleteFailed.asStateFlow()
+    fun clearAttachmentDeleteFailed() { _attachmentDeleteFailed.value = null }
 
     // ─── Attachment lifecycle hooks ─────────────────────────────────────────────
     private val _onSaveCallbacks = mutableListOf<suspend () -> Unit>()

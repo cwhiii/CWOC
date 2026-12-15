@@ -53,6 +53,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.cwoc.app.sound.SoundCategory
+import com.cwoc.app.ui.components.SoundPicker
 import com.cwoc.app.ui.theme.CwocDialogDefaults
 import com.cwoc.app.ui.theme.CwocInputDefaults
 
@@ -362,6 +364,8 @@ private fun AccountEditView(
     var smtpHost by remember { mutableStateOf(initialAccount.smtpHost) }
     var smtpPort by remember { mutableStateOf(initialAccount.smtpPort) }
     var smtpSecurity by remember { mutableStateOf(initialAccount.smtpSecurity) }
+    // This inbox's new-mail sound ("" = the email default)
+    var sound by remember { mutableStateOf(initialAccount.sound) }
 
     // Delete confirmation state
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -585,6 +589,14 @@ private fun AccountEditView(
             }
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+        // ─── New mail sound (sound library, category "email") ───────────────
+        SoundPicker(
+            category = SoundCategory.EMAIL,
+            soundId = sound,
+            onSoundChange = { sound = it ?: "" },
+            label = "New mail sound"
+        )
         Spacer(modifier = Modifier.height(16.dp))
 
         // ─── Action Buttons ─────────────────────────────────────────────────

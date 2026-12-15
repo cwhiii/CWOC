@@ -71,6 +71,7 @@
             items: [
                 { file: 'clocks.md', title: 'Clocks' },
                 { file: 'weather.md', title: 'Weather' },
+                { file: 'android-widgets.md', title: 'Android Widgets' },
                 { file: 'visual-indicators.md', title: 'Visual Indicators' },
                 { file: 'custom-objects.md', title: 'Custom Objects' }
             ]

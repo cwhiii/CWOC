@@ -121,21 +121,35 @@ fun ViewsPanel(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // C CAPTN views (in settings-determined order, with Search always last)
-                    orderedMainTabs.forEach { tab ->
-                        val isSelected = tab.route == currentRoute
+                    // Top item is split: Omni (left) and Search (right), same total width as a normal item
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        listOf(CCaptnTab.Omni, CCaptnTab.Search).forEach { tab ->
+                            ViewsPanelItem(
+                                label = tab.label,
+                                icon = tab.icon,
+                                drawableResId = tab.drawableResId,
+                                isSelected = tab.route == currentRoute,
+                                onClick = {
+                                    onNavigate(tab.route)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    // Remaining views (in settings-determined order)
+                    orderedMainTabs.filter { it != CCaptnTab.Omni && it != CCaptnTab.Search }.forEach { tab ->
                         ViewsPanelItem(
                             label = tab.label,
                             icon = tab.icon,
                             drawableResId = tab.drawableResId,
-                            isSelected = isSelected,
+                            isSelected = tab.route == currentRoute,
                             onClick = {
                                 onNavigate(tab.route)
                                 onDismiss()
                             }
                         )
                     }
-
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }
@@ -149,11 +163,11 @@ private fun ViewsPanelItem(
     icon: ImageVector?,
     drawableResId: Int? = null,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth()
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .clickable(onClick = onClick)
             .background(
                 if (isSelected) Color(0xFF8B5A2B).copy(alpha = 0.12f)

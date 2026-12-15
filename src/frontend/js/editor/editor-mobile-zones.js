@@ -961,6 +961,12 @@ function _renderMobileOverview(container) {
     }
   }
 
+  // 10b. Attachments (count + filenames, tap to open the Attachments zone)
+  if (typeof _attachmentsData !== 'undefined' && _attachmentsData.length > 0) {
+    var attNames = _attachmentsData.map(function(a) { return a.filename; });
+    var attText = attNames.length + ' attachment' + (attNames.length !== 1 ? 's' : '') + ': ' + attNames.join(', ');
+    panel.appendChild(makeRow('📎', _escHtml(attText), 'attachmentsSection'));
+  }
   // 11. Indicators (show count of populated indicators)
   var healthContent = document.getElementById('healthIndicatorsContent');
   if (healthContent) {

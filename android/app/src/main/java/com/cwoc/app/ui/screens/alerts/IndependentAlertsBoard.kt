@@ -101,12 +101,31 @@ fun IndependentAlertsBoard(
         filterSortViewModel?.saveManualOrderFor(key, ids)
     }
 
+    val pendingDelete by viewModel.pendingAlertDelete.collectAsState()
+    // A new alert goes first in its section; scroll (up, if needed) to that
+    // section's header. List items: [error] · header · section × 3 (one item each).
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val newlyCreatedType by viewModel.newlyCreatedType.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(newlyCreatedType, standaloneAlerts) {
+        val type = newlyCreatedType ?: return@LaunchedEffect
+        val base = if (errorMessage != null) 1 else 0
+        val headerIndex = base + when (type) {
+            "alarm" -> 0
+            "timer" -> 2
+            else -> 4
+        }
+        android.util.Log.d("CWOC_ALERTS", "Scrolling to new $type (list index $headerIndex)")
+        listState.animateScrollToItem(headerIndex)
+        viewModel.consumeNewlyCreated()
+    }
+    Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
-        modifier = modifier
+        state = listState,
+        modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         // Tight gap between cards; section headers add their own 8dp spacer above.
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // ─── Error display (temporary debug) ──────────────────────────────
         if (errorMessage != null) {
@@ -131,7 +150,7 @@ fun IndependentAlertsBoard(
             emptyMessage = "No independent alarms yet.",
             dragEnabled = !timeMode,
             onReorder = { from, to -> saveOrder(ORDER_KEY_ALARM, alarms, from, to) }
-        ) { alarm -> IndependentAlarmCard(alert = alarm, viewModel = viewModel) }
+        ) { alarm, alternate -> IndependentAlarmCard(alert = alarm, viewModel = viewModel, alternate = alternate) }
 
         // ─── Timers Section ───────────────────────────────────────────────
         item {
@@ -143,7 +162,7 @@ fun IndependentAlertsBoard(
             emptyMessage = "No independent timers yet.",
             dragEnabled = !timeMode,
             onReorder = { from, to -> saveOrder(ORDER_KEY_TIMER, timers, from, to) }
-        ) { timer -> IndependentTimerCard(alert = timer, viewModel = viewModel) }
+        ) { timer, alternate -> IndependentTimerCard(alert = timer, viewModel = viewModel, alternate = alternate) }
 
         // ─── Stopwatches Section ──────────────────────────────────────────
         item {
@@ -156,7 +175,18 @@ fun IndependentAlertsBoard(
             emptyMessage = "No independent stopwatches yet.",
             dragEnabled = true,
             onReorder = { from, to -> saveOrder(ORDER_KEY_STOPWATCH, stopwatches, from, to) }
-        ) { stopwatch -> IndependentStopwatchCard(alert = stopwatch, viewModel = viewModel) }
+        ) { stopwatch, alternate -> IndependentStopwatchCard(alert = stopwatch, viewModel = viewModel, alternate = alternate) }
+    }
+    // Standard undo toast after deleting an alarm, timer, or stopwatch
+    pendingDelete?.let { pending ->
+        androidx.compose.runtime.key(pending.id) {
+            com.cwoc.app.ui.components.UndoToast(
+                message = pending.message,
+                onUndo = { viewModel.undoAlertDelete() },
+                onExpire = { viewModel.finalizeAlertDelete(pending.id) }
+            )
+        }
+    }
     }
 }
 
@@ -172,7 +202,7 @@ private fun LazyListScope.reorderableSection(
     emptyMessage: String,
     dragEnabled: Boolean,
     onReorder: (Int, Int) -> Unit,
-    card: @Composable (StandaloneAlertEntity) -> Unit
+    card: @Composable (StandaloneAlertEntity, Boolean) -> Unit
 ) {
     if (items.isEmpty()) {
         item { EmptyStateText(emptyMessage) }
@@ -188,7 +218,7 @@ private fun SectionCards(
     items: List<StandaloneAlertEntity>,
     dragEnabled: Boolean,
     onReorder: (Int, Int) -> Unit,
-    card: @Composable (StandaloneAlertEntity) -> Unit
+    card: @Composable (StandaloneAlertEntity, Boolean) -> Unit
 ) {
     val gapPx = with(LocalDensity.current) { 6.dp.toPx() }
     val heights = remember { mutableStateMapOf<String, Int>() }
@@ -197,8 +227,8 @@ private fun SectionCards(
     val currentItems by rememberUpdatedState(items)
     val currentOnReorder by rememberUpdatedState(onReorder)
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items.forEach { entity ->
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEachIndexed { index, entity ->
             val isDragging = draggingId == entity.id
             Box(
                 modifier = Modifier
@@ -227,7 +257,8 @@ private fun SectionCards(
                         } else Modifier
                     )
             ) {
-                card(entity)
+                // Every other card gets the alternate (darker) shade
+                card(entity, index % 2 == 1)
             }
         }
     }
@@ -265,10 +296,12 @@ private fun reorderTargetIndex(
 // ─── Ordering helpers ───────────────────────────────────────────────────────────
 
 /** Saved ids first, in saved order; anything new keeps its incoming order after them. */
+/** Saved manual order; alerts not in it yet (new ones) go first, newest first — same as web. */
 private fun applyManualOrder(items: List<StandaloneAlertEntity>, order: List<String>): List<StandaloneAlertEntity> {
-    if (order.isEmpty()) return items
     val position = order.withIndex().associate { (i, id) -> id to i }
-    return items.sortedBy { position[it.id] ?: Int.MAX_VALUE }
+    val (unordered, ordered) = items.partition { position[it.id] == null }
+    return unordered.sortedByDescending { it.createdDatetime.orEmpty() } +
+        ordered.sortedBy { position[it.id] ?: Int.MAX_VALUE }
 }
 
 private val boardGson = Gson()
@@ -288,9 +321,10 @@ private fun alertData(entity: StandaloneAlertEntity): Map<String, Any> {
 }
 
 /** Alarm time as minutes after midnight ("HH:MM"); unparseable times sort last. */
+/** Alarms with no time yet (new ones) sort first, so a new alarm is at the top. */
 private fun alarmMinutes(entity: StandaloneAlertEntity): Int {
-    val parts = (alertData(entity)["time"] as? String)?.split(":") ?: return Int.MAX_VALUE
-    val h = parts.getOrNull(0)?.toIntOrNull() ?: return Int.MAX_VALUE
+    val parts = (alertData(entity)["time"] as? String)?.split(":") ?: return Int.MIN_VALUE
+    val h = parts.getOrNull(0)?.toIntOrNull() ?: return Int.MIN_VALUE
     val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
     return h * 60 + m
 }

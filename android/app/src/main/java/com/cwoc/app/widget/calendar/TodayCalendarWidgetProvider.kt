@@ -10,10 +10,7 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.cwoc.app.widget.refresh.WidgetLog
 
 /**
  * Today Calendar widget — displays today's calendar chits sorted by start time.
@@ -21,15 +18,16 @@ import kotlinx.coroutines.launch
  */
 class TodayCalendarWidgetProvider : AppWidgetProvider() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "TodayCalendar", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "TodayCalendar", "onUpdate") {
             val chits = WidgetDataProvider.getTodayCalendarChits(context)
+            WidgetLog.log(context, "TodayCalendar", "fetched ${chits.size} items")
 
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_today_calendar)
@@ -66,6 +64,7 @@ class TodayCalendarWidgetProvider : AppWidgetProvider() {
                 }
 
                 appWidgetManager.updateAppWidget(widgetId, views)
+                WidgetLog.log(context, "TodayCalendar", "updateAppWidget($widgetId) sent, rows=${minOf(chits.size, 5)}")
             }
         }
     }

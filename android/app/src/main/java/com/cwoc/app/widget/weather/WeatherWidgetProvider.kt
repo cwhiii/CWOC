@@ -10,11 +10,8 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
+import com.cwoc.app.widget.refresh.WidgetLog
 import com.cwoc.app.widget.refresh.WidgetWeatherData
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -39,14 +36,14 @@ class WeatherWidgetProvider : AppWidgetProvider() {
         private const val CACHE_PREFS_NAME = "cwoc_widget_weather_cache"
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "Weather", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "Weather", "onUpdate") {
             for (appWidgetId in appWidgetIds) {
                 updateWidget(context, appWidgetManager, appWidgetId)
             }
@@ -94,6 +91,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
         // Auth guard: check if user is logged in
         if (!WidgetDataProvider.isLoggedIn(context)) {
+            WidgetLog.log(context, "Weather", "widget $appWidgetId: not logged in → auth guard")
             showAuthGuard(views)
             setupTapIntent(context, views, appWidgetId)
             appWidgetManager.updateAppWidget(appWidgetId, views)
@@ -105,6 +103,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
         val lat = prefs.getString("weather_lat_$appWidgetId", null)
         val lon = prefs.getString("weather_lon_$appWidgetId", null)
 
+        WidgetLog.log(context, "Weather", "widget $appWidgetId: configured lat=$lat lon=$lon")
         if (lat == null || lon == null) {
             // No location configured — show unavailable
             showUnavailable(views)
@@ -118,6 +117,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
         // Fetch weather data
         val weatherData = WidgetDataProvider.getWeatherData(context, locationKey)
+        WidgetLog.log(context, "Weather", "widget $appWidgetId: fetch ${if (weatherData != null) "ok temp=${weatherData.temperature} cond=${weatherData.conditionText}" else "FAILED → trying cache"}")
 
         if (weatherData != null) {
             // Fresh data — display it and cache for stale fallback
@@ -137,6 +137,7 @@ class WeatherWidgetProvider : AppWidgetProvider() {
 
         setupTapIntent(context, views, appWidgetId)
         appWidgetManager.updateAppWidget(appWidgetId, views)
+        WidgetLog.log(context, "Weather", "updateAppWidget($appWidgetId) sent")
     }
 
     /**

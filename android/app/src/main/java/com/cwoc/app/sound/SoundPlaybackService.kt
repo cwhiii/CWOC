@@ -11,8 +11,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.cwoc.app.R
+import com.cwoc.app.data.remote.CwocApiService
+import com.cwoc.app.notification.AlertStateSync
 import com.cwoc.app.notification.NotificationChannelManager
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val TAG = "CWOC_SOUND_SERVICE"
@@ -29,6 +39,11 @@ class SoundPlaybackService : Service() {
 
     @Inject lateinit var soundPlayer: SoundPlayer
     @Inject lateinit var logger: SoundLogger
+    @Inject lateinit var apiService: CwocApiService
+
+    // ── Fast alert-state poll (only while a sound is ringing) ──
+    private val pollScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pollJob: Job? = null
 
     /** Incremented on every play request so a replaced sound's callback can't stop the new one. */
     private var generation = 0
@@ -96,8 +111,35 @@ class SoundPlaybackService : Service() {
         if (!started) {
             logger.e(TAG, "Looping $category sound did not start (soundId=$soundId key=$key); stopping service")
             stopForegroundAndSelf()
+        } else {
+            startAlertStatePoll()
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Once a second while a looping sound is ringing, ask the server whether the alarm was
+     * dismissed/snoozed on another device (the WebSocket can lag or be down). Reconcile
+     * silences the matching notification and sound, which ends the service. Costs nothing
+     * when nothing is ringing because the loop ends with the sound.
+     */
+    private fun startAlertStatePoll() {
+        pollJob?.cancel()
+        pollJob = pollScope.launch {
+            var tick = 0
+            logger.i(TAG, "[AlertPoll] started (1s interval)")
+            while (isActive && soundPlayer.isPlaying()) {
+                tick++
+                try {
+                    AlertStateSync.reconcile(applicationContext, apiService)
+                } catch (e: Exception) {
+                    logger.e(TAG, "[AlertPoll] tick=$tick failed: ${e.javaClass.simpleName}: ${e.message}", e)
+                }
+                if (tick % 10 == 1) logger.i(TAG, "[AlertPoll] tick=$tick still ringing")
+                delay(1000)
+            }
+            logger.i(TAG, "[AlertPoll] ended after $tick tick(s)")
+        }
     }
 
     private fun stopForegroundAndSelf() {
@@ -111,6 +153,8 @@ class SoundPlaybackService : Service() {
 
     override fun onDestroy() {
         // Safety: never leave a sound playing without its service
+        pollJob?.cancel()
+        pollScope.cancel()
         soundPlayer.stop()
         super.onDestroy()
     }

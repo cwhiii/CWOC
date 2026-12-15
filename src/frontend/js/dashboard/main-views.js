@@ -670,6 +670,7 @@ function displayChecklistView(chitsToDisplay) {
   chitList.innerHTML = "";
   const checklistView = document.createElement("div");
   checklistView.className = "checklist-view";
+  enableNotesWheelRouting(checklistView); // wheel = page scroll, Shift+wheel = scroll card
   const _viSettings = (window._cwocSettings || {}).visual_indicators || {};
 
   // Only show chits that have checklist items (exclude empty items)

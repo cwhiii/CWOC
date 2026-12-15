@@ -75,8 +75,7 @@ import com.cwoc.app.ui.theme.CwocDialogDefaults
  * Matches web behavior:
  * - Uploads go to server immediately but are tracked as "pending"
  * - If user exits without saving, pending uploads are rolled back (deleted from server)
- * - Deletes are staged locally until save — server file stays until commit
- * - Pending uploads that are deleted are removed from server immediately
+ * - Deletes remove the item, show an Undo countdown (editor-level UndoToast), and delete on the server when it expires
  * - "Save first" guard for new unsaved chits
  * - Delete confirmation dialog
  * - Multi-file upload support
@@ -95,6 +94,7 @@ fun AttachmentsZone(
     isNewChit: Boolean = false,
     onCommitAttachments: ((suspend () -> Unit)?) -> Unit = {},
     onRollbackAttachments: ((suspend () -> Unit)?) -> Unit = {},
+    onRemoveWithUndo: (attachmentId: String, filename: String, serverDelete: suspend () -> Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -203,33 +203,26 @@ fun AttachmentsZone(
                 Button(
                     onClick = {
                         deleteConfirmAttachment = null
-                        // Staged delete logic matching web:
-                        val wasPendingUpload = att.id in pendingUploads
-                        if (wasPendingUpload) {
-                            // Pending upload — delete from server immediately (never part of saved state)
-                            pendingUploads.remove(att.id)
-                            coroutineScope.launch {
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        val request = Request.Builder()
-                                            .url("$serverUrl/api/chits/$chitId/attachments/${att.id}")
-                                            .addHeader("Authorization", "Bearer $authToken")
-                                            .delete()
-                                            .build()
-                                        httpClient.newCall(request).execute()
-                                    } catch (_: Exception) { /* best effort */ }
+                        // Matches web: remove from the list now, show the Undo countdown,
+                        // delete on the server when it expires.
+                        val attId = att.id
+                        onRemoveWithUndo(attId, att.filename) {
+                            withContext(Dispatchers.IO) {
+                                val request = Request.Builder()
+                                    .url("$serverUrl/api/chits/$chitId/attachments/$attId")
+                                    .addHeader("Authorization", "Bearer $authToken")
+                                    .delete()
+                                    .build()
+                                httpClient.newCall(request).execute().use { resp ->
+                                    if (!resp.isSuccessful) {
+                                        android.util.Log.e("CWOC_ATTACH", "DELETE /api/chits/$chitId/attachments/$attId -> ${resp.code} ${resp.body?.string()?.take(500)}")
+                                    } else {
+                                        pendingUploads.remove(attId)
+                                    }
+                                    resp.isSuccessful
                                 }
                             }
-                        } else {
-                            // Pre-existing attachment — stage for deletion on save
-                            pendingDeletes.add(att.id)
                         }
-                        // Remove from local display
-                        val updatedList = attachments.filter { it.id != att.id }
-                        onAttachmentsChange(
-                            if (updatedList.isEmpty()) null else Gson().toJson(updatedList)
-                        )
-                        Toast.makeText(context, "Attachment removed", Toast.LENGTH_SHORT).show()
                     },
                     colors = CwocButtonDefaults.dangerColors(),
                     border = CwocButtonDefaults.dangerBorder,
@@ -406,7 +399,7 @@ data class AttachmentInfo(
 
 // ─── Helper Functions ───────────────────────────────────────────────────────────
 
-private fun parseAttachments(json: String?): List<AttachmentInfo> {
+internal fun parseAttachments(json: String?): List<AttachmentInfo> {
     if (json.isNullOrBlank()) return emptyList()
     return try {
         Gson().fromJson(json, object : TypeToken<List<AttachmentInfo>>() {}.type)

@@ -173,22 +173,79 @@
       return;
     }
 
-    // Request the lock — this will queue if another tab holds it.
-    // The callback runs when we acquire the lock. It must return a promise
-    // that never resolves (to hold the lock until the tab closes).
-    navigator.locks.request(LOCK_NAME, function(lock) {
-      // We are now the leader
-      _becomeLeader();
-
-      // Return a promise that never resolves — holds the lock until tab closes
-      return new Promise(function() {
-        // This promise intentionally never resolves.
-        // When the tab closes, the lock is automatically released.
-      });
-    });
-
-    // While waiting for the lock, we're a follower
+    // Queue for the lock; while waiting, we're a follower
+    _queueForLock();
     _becomeFollower();
+    // The tab the user is looking at leads (it rings alarms)
+    if (_isActiveTab()) _takeLeadership('active at load');
+  }
+
+  // ── The active tab leads ──
+  // The leader rings alarms, so whichever tab the user is in (visible and
+  // focused) takes the lock from the current leader with { steal: true }. The
+  // old leader steps down and queues again. With every tab in the background,
+  // the last active tab stays leader.
+  var _queuedLockCtl = null;
+
+  function _isActiveTab() {
+    return !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus());
+  }
+
+  /** Hold the lock until the tab closes (the callback's promise never resolves). */
+  function _holdLock() { return new Promise(function() {}); }
+
+  /** Queue for the lock (cancellable, so taking leadership doesn't leave a second request queued). */
+  function _queueForLock() {
+    if (_queuedLockCtl) return;
+    var ctl = new AbortController();
+    _queuedLockCtl = ctl;
+    navigator.locks.request(LOCK_NAME, { signal: ctl.signal }, function() {
+      if (_queuedLockCtl === ctl) _queuedLockCtl = null;
+      _becomeLeader('lock acquired');
+      return _holdLock();
+    }).catch(function(err) {
+      if (ctl.signal.aborted) return; // we cancelled the queued request ourselves
+      _onLockLost(err);
+    });
+  }
+
+  /** Take the lock from the current leader. */
+  function _takeLeadership(why) {
+    if (window._cwocTabSync.isLeader) return;
+    if (_queuedLockCtl) { _queuedLockCtl.abort(); _queuedLockCtl = null; }
+    if (typeof cwocAlarmLog === 'function') cwocAlarmLog('taking tab leadership: ' + why);
+    navigator.locks.request(LOCK_NAME, { steal: true }, function() {
+      _becomeLeader(why);
+      return _holdLock();
+    }).catch(_onLockLost);
+  }
+
+  /** Our held lock was taken by the active tab: step down and queue again. */
+  function _onLockLost(err) {
+    if (!err || err.name !== 'AbortError') {
+      console.error('[TabSync] Lock request failed:', err && err.name, err && err.message, err && err.stack);
+    }
+    if (window._cwocTabSync.isLeader) _stepDown();
+    _queueForLock();
+  }
+
+  /** Leader → follower (another tab became active). */
+  function _stepDown() {
+    window._cwocTabSync.isLeader = false;
+    if (window._cwocTabSync.leaderHeartbeatTimer) {
+      clearInterval(window._cwocTabSync.leaderHeartbeatTimer);
+      window._cwocTabSync.leaderHeartbeatTimer = null;
+    }
+    console.log('[TabSync] Another tab became active — this tab is now a FOLLOWER (id:', TAB_ID, ')');
+    if (typeof cwocAlarmLog === 'function') cwocAlarmLog('stepped down: another tab is active');
+    _becomeFollower();
+  }
+
+  if (hasWebLocks) {
+    window.addEventListener('focus', function() { _takeLeadership('tab focused'); });
+    document.addEventListener('visibilitychange', function() {
+      if (_isActiveTab()) _takeLeadership('tab became visible');
+    });
   }
 
   /**
@@ -221,10 +278,11 @@
   /**
    * Transition this tab to leader role.
    */
-  function _becomeLeader() {
+  function _becomeLeader(why) {
     var wasFollower = !window._cwocTabSync.isLeader;
     window._cwocTabSync.isLeader = true;
-    console.log('[TabSync] This tab is now the LEADER (id:', TAB_ID, ')');
+    console.log('[TabSync] This tab is now the LEADER (id:', TAB_ID, ')', why || '');
+    if (typeof cwocAlarmLog === 'function') cwocAlarmLog('became tab leader' + (why ? ': ' + why : ''));
 
     // Announce leadership
     channel.postMessage({ type: 'leader-active', tabId: TAB_ID });
@@ -394,6 +452,10 @@
    * Shows the modal but does NOT play sound (only leader plays sound).
    */
   function _onAlarmFiredFromLeader(msg) {
+    // This tab may already show it (followers check alarms themselves)
+    var already = !!(msg.triggerKey && window._sharedAlarmTriggered && window._sharedAlarmTriggered.has(msg.triggerKey));
+    if (typeof cwocAlarmLog === 'function') cwocAlarmLog('leader relayed alarm: "' + (msg.title || '') + '" key=' + msg.triggerKey + (already ? ' (already shown here, skipped)' : ' (showing)'));
+    if (already) return;
     // Mark as triggered so local checker doesn't re-fire
     if (msg.triggerKey) {
       if (window._sharedAlarmTriggered) window._sharedAlarmTriggered.add(msg.triggerKey);
@@ -408,7 +470,8 @@
         onDismiss: (typeof _sharedStopAlarm === 'function') ? _sharedStopAlarm : null,
         showSnooze: true,
         snoozeKey: msg.snoozeKey,
-        triggerKey: msg.triggerKey
+        triggerKey: msg.triggerKey,
+        onUserDismiss: (typeof _sharedEphemeralDismissHandler === 'function') ? _sharedEphemeralDismissHandler(msg.ephemeral) : null
       });
     }
     // Browser notification (silent — sound is only on leader)
@@ -500,7 +563,8 @@
         chitId: opts.chitId || null,
         snoozeKey: opts.snoozeKey,
         triggerKey: opts.triggerKey,
-        sound: opts.sound || ''
+        sound: opts.sound || '',
+        ephemeral: opts.ephemeral || null
       });
     } catch (e) {
       console.error('[TabSync] Alarm broadcast failed:', e);

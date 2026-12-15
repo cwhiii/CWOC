@@ -82,7 +82,9 @@ data class AlarmData(
     val name: String,
     val time: String,           // HH:mm
     val days: List<String>,     // e.g. ["Mon", "Tue"]
-    val sound: String? = null   // sound library id; null = default
+    val sound: String? = null,  // sound library id; null = default
+    /** Ephemeral Alarm: removed once dismissed (only when [days] is empty) */
+    val ephemeral: Boolean = false
 )
 
 /**
@@ -151,10 +153,9 @@ fun QuickAlertSheet(
         "%02d:%02d".format(t.hour, t.minute)
     }
     var alarmTime by remember { mutableStateOf(defaultAlarmTime) }
-    val todayDow = remember {
-        LocalDate.now().dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-    }
-    var alarmDays by remember { mutableStateOf(setOf(todayDow)) }
+    // New alarms: no repeat days (ring once) and Ephemeral on
+    var alarmDays by remember { mutableStateOf(emptySet<String>()) }
+    var alarmEphemeral by remember { mutableStateOf(true) }
 
     // Timer state
     var timerName by remember { mutableStateOf("") }
@@ -165,6 +166,9 @@ fun QuickAlertSheet(
 
     // Stopwatch state
     var stopwatchName by remember { mutableStateOf("") }
+    // Sound library choice for the reminder/alarm/timer being created (null = default)
+    var quickSound by remember { mutableStateOf<String?>(null) }
+    var quickSoundOpen by remember { mutableStateOf(false) }
 
     // Validation
     var showTitleError by remember { mutableStateOf(false) }
@@ -211,7 +215,8 @@ fun QuickAlertSheet(
                     name = alarmName.trim(),
                     time = alarmTime,
                     days = alarmDays.toList(),
-                    sound = quickSound
+                    sound = quickSound,
+                    ephemeral = alarmEphemeral && alarmDays.isEmpty()
                 ))
             }
             QuickAlertType.TIMER -> {
@@ -307,7 +312,13 @@ fun QuickAlertSheet(
                     time = alarmTime,
                     onTimeChange = { alarmTime = it },
                     selectedDays = alarmDays,
-                    onDaysChange = { alarmDays = it },
+                    onDaysChange = {
+                        alarmDays = it
+                        // A repeat day turns Ephemeral off; removing the last day leaves it off
+                        if (it.isNotEmpty()) alarmEphemeral = false
+                    },
+                    ephemeral = alarmEphemeral,
+                    onEphemeralToggle = { alarmEphemeral = !alarmEphemeral },
                     is24Hour = is24Hour,
                     calendarSnap = calendarSnap
                 )
@@ -337,6 +348,31 @@ fun QuickAlertSheet(
                     name = stopwatchName,
                     onNameChange = { stopwatchName = it.take(200) }
                 )
+            }
+            // This alert's own sound: 🔊 button (grey = default, colored = custom),
+            // picker shown while open. Stopwatches have no sound.
+            val quickCategory = when (selectedType) {
+                QuickAlertType.REMINDER -> SoundCategory.NOTIFICATION
+                QuickAlertType.ALARM -> SoundCategory.ALARM
+                QuickAlertType.TIMER -> SoundCategory.TIMER
+                QuickAlertType.STOPWATCH -> null
+            }
+            if (quickCategory != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                SoundToggleButton(
+                    soundId = quickSound,
+                    open = quickSoundOpen,
+                    onToggle = { quickSoundOpen = !quickSoundOpen }
+                )
+                if (quickSoundOpen) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SoundPicker(
+                        category = quickCategory,
+                        soundId = quickSound,
+                        onSoundChange = { quickSound = it },
+                        label = null
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -506,6 +542,8 @@ private fun AlarmEditor(
     onTimeChange: (String) -> Unit,
     selectedDays: Set<String>,
     onDaysChange: (Set<String>) -> Unit,
+    ephemeral: Boolean,
+    onEphemeralToggle: () -> Unit,
     is24Hour: Boolean = true,
     calendarSnap: Int = 5
 ) {
@@ -584,6 +622,23 @@ private fun AlarmEditor(
                     )
                 }
             }
+        }
+        // Ephemeral Alarm 🗑 (long-press explains it)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Ephemeral Alarm",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            AlertEphemeralButton(
+                on = ephemeral,
+                locked = selectedDays.isNotEmpty(),
+                onToggle = onEphemeralToggle
+            )
         }
     }
 

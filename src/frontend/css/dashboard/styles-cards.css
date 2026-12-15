@@ -218,6 +218,44 @@
     word-break: break-word;
 }
 
+/* Cap checklist height at the viewport, same as notes (.note-content) */
+.checklist-view .chit-card ul[data-chit-id],
+.notebook-view .chit-card ul[data-chit-id] {
+    max-height: calc(100vh - 260px);
+    overflow-y: auto;
+}
+/* ── Scroll hints: edge fade + arrow on cards whose content scrolls ───────── */
+.cwoc-scroll-more-below {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
+}
+.cwoc-scroll-more-above {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px);
+    mask-image: linear-gradient(to bottom, transparent, #000 32px);
+}
+.cwoc-scroll-more-above.cwoc-scroll-more-below {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+    mask-image: linear-gradient(to bottom, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+.cwoc-scroll-hint {
+    display: none;
+    position: absolute;
+    height: 24px;
+    line-height: 24px;
+    text-align: center;
+    font-size: 14px;
+    color: #1a1208;
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+    z-index: 2;
+}
+.cwoc-scroll-hint:hover {
+    color: #000;
+}
+.cwoc-scroll-hint.is-visible {
+    display: block;
+}
 /* ── Checklist progress count (header inline) ─────────────────────────────── */
 .checklist-progress-count {
     font-size: 0.8em;
@@ -818,9 +856,13 @@ li.cwoc-dragging {
 .independent-alerts-board {
     display: flex;
     gap: 0;
-    min-height: 300px;
     padding: 0.5em;
     flex: 1 1 auto;
+    /* .chit-list is a fixed-height flex column with overflow hidden — the board
+       is its own scroll area (min-height: 0 lets it shrink so it can scroll) */
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
 }
 
 .sa-column {
@@ -830,7 +872,7 @@ li.cwoc-dragging {
     padding: 0.5em;
     display: flex;
     flex-direction: column;
-    gap: 0.4em;
+    gap: 0.5em;
     background: rgba(255, 255, 255, 0.08);
 }
 
@@ -869,11 +911,45 @@ li.cwoc-dragging {
     background: rgba(139, 90, 43, 0.25);
 }
 
+/* Cards use the dashboard button color (--btn-bg) with light text; their
+   fields and buttons keep solid light backgrounds so dark text stays readable */
 .sa-card {
-    border: 1px solid #e0d4b5;
+    border: 1px solid #e8c872; /* light gold */
     border-radius: 6px;
-    padding: 0.5em 0.6em;
-    background: rgba(253, 245, 230, 0.6);
+    padding: 0.4em 0.5em;
+    background: var(--btn-bg);
+    color: #fdf5e6;
+}
+.sa-card .sa-input,
+.sa-card .sa-time-input,
+.sa-card .sa-dur-input,
+.sa-card .sa-btn {
+    background: #fdf5e6;
+    color: #1a1208;
+}
+.sa-card .sa-btn:hover {
+    background: #f0e0c8;
+}
+.sa-card .sa-day-label,
+.sa-card .sa-timer-display,
+.sa-card .sa-laps {
+    color: #fdf5e6;
+}
+/* Every other card is a darker brown so stacked cards don't blend together */
+.sa-card.sa-card-alt {
+    background: #5e3d22;
+}
+.sa-card-alt .cwoc-alarm-card {
+    background: #5e3d22;
+}
+.sa-card-alt .cwoc-alarm-card.cwoc-alarm-disabled {
+    background: #574a3d;
+}
+/* Alarm cards: the shared .cwoc-alarm-card inside is the one border — no wrapper border/padding */
+.sa-card.sa-card-alarm {
+    border: none;
+    padding: 0;
+    background: none;
 }
 
 .sa-card-row {

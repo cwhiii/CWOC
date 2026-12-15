@@ -119,7 +119,7 @@ class AlarmReceiver : BroadcastReceiver() {
         // Tap opens the chit in the editor; independent alarms open the Alarms tab
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("navigate_to", if (isIndependent) "alerts" else "editor/$chitId")
+            putExtra("navigate_to", if (isIndependent) "alerts" else "editor/$chitId?sourceTab=Notification")
         }
 
         val notificationId = getRequestCode(chitId, alertIndex)
@@ -404,6 +404,8 @@ class AlarmReceiver : BroadcastReceiver() {
                 val api = dagger.hilt.android.EntryPointAccessors
                     .fromApplication(context.applicationContext, AlarmReceiverEntryPoint::class.java)
                     .apiService()
+                // A "dismissed" report also removes an Ephemeral Alarm (done by the server,
+                // which then tells the app to sync)
                 AlertStateSync.report(api, chitId, alertIndex, state, untilMillis)
             } catch (e: Exception) {
                 Log.e(TAG, "reportAlertState($state, $chitId/$alertIndex) failed: ${e.message}", e)

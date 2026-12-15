@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.TypedValue
 import android.widget.RemoteViews
 import com.cwoc.app.R
+import com.cwoc.app.widget.refresh.WidgetLog
 import com.cwoc.app.widget.refresh.WidgetUtils
 import java.util.Calendar
 
@@ -35,7 +36,13 @@ class HstTimeBarWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        updateAllWidgets(context, appWidgetManager, appWidgetIds)
+        WidgetLog.log(context, "HstTimeBar", "onUpdate ids=${appWidgetIds.joinToString()} timerRunning=$isTimerRunning")
+        try {
+            updateAllWidgets(context, appWidgetManager, appWidgetIds)
+            WidgetLog.log(context, "HstTimeBar", "initial updateAppWidget sent")
+        } catch (e: Exception) {
+            WidgetLog.error(context, "HstTimeBar", "onUpdate updateAllWidgets", e)
+        }
         // Ensure timer is running after any update (covers first placement)
         if (!isTimerRunning) {
             registerScreenReceiver(context)
@@ -116,7 +123,12 @@ class HstTimeBarWidgetProvider : AppWidgetProvider() {
                 val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
 
                 if (widgetIds.isNotEmpty()) {
-                    updateAllWidgets(appContext, appWidgetManager, widgetIds)
+                    // Runs on the main thread every second — an uncaught throw here would crash the app
+                    try {
+                        updateAllWidgets(appContext, appWidgetManager, widgetIds)
+                    } catch (e: Exception) {
+                        WidgetLog.error(appContext, "HstTimeBar", "timer tick updateAllWidgets", e)
+                    }
                     handler.postDelayed(this, 1000L)
                 } else {
                     isTimerRunning = false

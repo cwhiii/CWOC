@@ -1260,6 +1260,7 @@ data class BundleDto(
     @com.google.gson.annotations.SerializedName("display_order") val displayOrder: Int? = null,
     val removable: Boolean? = null,
     @com.google.gson.annotations.SerializedName("is_catch_all") val isCatchAll: Boolean? = null,
+    @com.google.gson.annotations.SerializedName("omni_view") val omniView: Int? = null,
     val tag: String? = null,
     val icon: String? = null,
     val color: String? = null,

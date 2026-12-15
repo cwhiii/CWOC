@@ -182,6 +182,28 @@ def is_system_tag(value: str) -> bool:
     return lower.startswith("cwoc_system/") or lower.startswith("habits/")
 
 
+def ensure_parent_tags(tags: list) -> int:
+    """Add a real tag entry (with a UUID) for every missing ancestor path.
+    A tag saved as "one/two" used to leave "one" as a display-only node that
+    could not be edited or deleted. Each ancestor is now registered as an
+    ordinary tag. Mutates `tags` in place and returns the number added.
+    """
+    from uuid import uuid4
+    existing = {(t.get("name") or "").lower() for t in tags if isinstance(t, dict)}
+    added = 0
+    for tag in list(tags):
+        if not isinstance(tag, dict):
+            continue
+        parts = (tag.get("name") or "").split("/")
+        for depth in range(1, len(parts)):
+            parent = "/".join(parts[:depth])
+            if not parent or parent.lower() in existing:
+                continue
+            tags.append({"id": str(uuid4()), "name": parent,
+                         "color": "#d4c4b0", "fontColor": "#5c3317", "favorite": False})
+            existing.add(parent.lower())
+            added += 1
+    return added
 def resolve_tag_ids(tag_ids: list, tag_registry: list) -> list:
     """Resolve a list of tag values (UUIDs and system tag strings) to [{id, name}] objects.
 

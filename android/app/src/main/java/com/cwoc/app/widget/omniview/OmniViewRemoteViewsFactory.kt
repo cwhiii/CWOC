@@ -7,6 +7,7 @@ import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
+import com.cwoc.app.widget.refresh.WidgetLog
 import com.cwoc.app.widget.refresh.WidgetOmniItem
 import kotlinx.coroutines.runBlocking
 
@@ -30,6 +31,7 @@ class OmniViewRemoteViewsFactory(
         items = runBlocking {
             WidgetDataProvider.getOmniViewChits(context, 20)
         }
+        WidgetLog.log(context, "OmniView", "factory onDataSetChanged loaded ${items.size} rows")
     }
 
     override fun onDestroy() {

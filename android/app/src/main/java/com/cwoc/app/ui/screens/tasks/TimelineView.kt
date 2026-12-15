@@ -17,59 +17,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.cwoc.app.data.local.entity.ChitEntity
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
-/** Default canvas width used for layout computation (logical pixels). */
-private const val DEFAULT_CANVAS_WIDTH = 1200f
-
 /** Controls bar background color. */
 private val ControlsBarBg = Color(0xFFFAF3E8)
+
+/** Web empty-state message (main-timeline.js _tlRenderEmptyState). */
+private const val EMPTY_MESSAGE =
+    "Drag a task onto another to create a dependency, or add dates to see them on the timeline."
 
 // ─── TimelineView Composable ────────────────────────────────────────────────────
 
 /**
- * Top-level timeline composable that assembles all timeline sub-components:
- * - TimelineControlsBar (link mode, order toggle, critical path, undo/redo)
- * - TimelineCanvas (zoom/pan, dependency lines, drag preview)
- * - TimelineNode (individual task nodes positioned absolutely)
- * - TimelineZoomControls (zoom in/out/recenter at bottom-right)
- * - TimelineContextMenu (long-press menu)
- * - LinkModeToastEffect (toast feedback for link mode)
+ * Top-level timeline composable, a port of the web's mobile timeline
+ * (main-timeline.js): date lanes with date markers, routed dependency lines,
+ * zoom-dependent node detail, critical path, grey-out of completed tasks.
  *
- * Computes node positions using TimelineAlgorithms.layoutByDate() or layoutByDependency()
- * based on the current timelineOrderMode.
+ * Layout comes from [TimelineLayoutEngine] (same algorithm as the web), rendering
+ * from [TimelineCanvas] and [TimelineNode].
  *
- * Wires all interactions:
- * - Node tap: if linkMode → handleLinkModeTap(), else → viewModel.highlightNode()
- * - Node double-tap: navigate to editor (onOpenEditor callback)
- * - Node long-press: show context menu
- * - Drag-to-link: startDragLink, updateDragLinkPosition, completeDragLink/cancelDragLink
- * - Tap on empty space: viewModel.clearHighlight()
- *
- * Validates: Requirements 22.1, 22.2, 22.3, 22.4, 22.5
- *
- * @param tasks List of task chits to display in the timeline
- * @param onOpenEditor Callback to navigate to the chit editor for a given chit ID
- * @param viewModel The TasksViewModel managing all timeline state
+ * @param tasks Task chits from the Tasks tab (filtered/sorted); the same visibility
+ *              rules as the web are applied here (status required, finished tasks
+ *              shown only when part of a dependency).
+ * @param onOpenEditor Navigate to the chit editor for a chit ID
+ * @param viewModel The TasksViewModel managing timeline state
  */
 @Composable
 fun TimelineView(
     tasks: List<ChitEntity>,
     onOpenEditor: (String) -> Unit,
-    viewModel: TasksViewModel
+    viewModel: TasksViewModel,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
 
     // ── Collect ViewModel state ──────────────────────────────────────────
-
     val zoom by viewModel.timelineZoom.collectAsState()
     val offset by viewModel.timelineOffset.collectAsState()
     val orderMode by viewModel.timelineOrderMode.collectAsState()
@@ -77,36 +72,56 @@ fun TimelineView(
     val linkMode by viewModel.linkMode.collectAsState()
     val linkSource by viewModel.linkSource.collectAsState()
     val criticalPathActive by viewModel.criticalPathActive.collectAsState()
-    val criticalPathNodes by viewModel.criticalPathNodes.collectAsState()
     val greyOutCompleted by viewModel.greyOutCompleted.collectAsState()
     val dragLinkState by viewModel.dragLinkState.collectAsState()
 
-    // ── Compute dependency graph and node positions ──────────────────────
-
-    val graph = remember(tasks) {
-        TimelineAlgorithms.buildGraph(tasks)
+    // ── Visible tasks, graph, layout (same pipeline as the web) ──────────
+    val visibleTasks = remember(tasks) { TimelineAlgorithms.visibleTimelineTasks(tasks) }
+    val graph = remember(visibleTasks) { TimelineAlgorithms.buildGraph(visibleTasks) }
+    val layout = remember(visibleTasks, orderMode) {
+        TimelineLayoutEngine.layout(visibleTasks, orderMode)
+    }
+    val zoomLevel = TimelineZoomLevel.forZoom(zoom)
+    val nodeRects = remember(layout, zoomLevel) {
+        layout.positions.mapValues { (_, p) ->
+            Rect(p.x, p.y, p.x + zoomLevel.width, p.y + zoomLevel.height)
+        }
+    }
+    val criticalPathNodes = remember(visibleTasks, criticalPathActive) {
+        if (criticalPathActive) TimelineAlgorithms.criticalPath(visibleTasks) else emptySet()
+    }
+    val completedIds = remember(visibleTasks) {
+        visibleTasks.filter { isTimelineComplete(it.status) }.map { it.id }.toSet()
     }
 
-    val nodePositions = remember(tasks, orderMode) {
-        when (orderMode) {
-            TimelineOrderMode.BY_DATE -> TimelineAlgorithms.layoutByDate(tasks, DEFAULT_CANVAS_WIDTH)
-            TimelineOrderMode.BY_DEPENDENCY -> TimelineAlgorithms.layoutByDependency(tasks, DEFAULT_CANVAS_WIDTH)
-        }
+    // The tapped node (neighbors are in highlightedNodes); tapping it again clears it
+    var highlightId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(highlightedNodes) {
+        if (highlightedNodes.isEmpty()) highlightId = null
+    }
+
+    // ── Diagnostics: report the computed layout to the client log ────────
+    var viewportPx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    LaunchedEffect(layout, zoomLevel, viewportPx) {
+        logTimelineLayout(viewModel, tasks.size, visibleTasks, orderMode, layout, zoom, offset, density.density, viewportPx)
+    }
+    LaunchedEffect(zoom, offset) {
+        kotlinx.coroutines.delay(600) // debounce gesture spam: log only once movement settles
+        viewModel.reportTimelineLog(
+            "[Timeline] view settled zoom=${"%.2f".format(zoom)} level=$zoomLevel " +
+                "offsetPx=(${offset.x.toInt()},${offset.y.toInt()}) viewportPx=${viewportPx.width}x${viewportPx.height}"
+        )
     }
 
     // ── Context menu state ───────────────────────────────────────────────
-
     var contextMenuChit by remember { mutableStateOf<ChitEntity?>(null) }
     var contextMenuExpanded by remember { mutableStateOf(false) }
 
     // ── Link Mode toast effect ───────────────────────────────────────────
-
     LinkModeToastEffect(linkMode = linkMode, linkSource = linkSource)
 
     // ── Layout ───────────────────────────────────────────────────────────
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Controls bar at the top
+    Column(modifier = modifier.fillMaxSize()) {
         TimelineControlsBar(
             viewModel = viewModel,
             modifier = Modifier
@@ -114,164 +129,126 @@ fun TimelineView(
                 .background(ControlsBarBg)
         )
 
-        // Main timeline area (canvas + nodes + zoom controls)
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Timeline canvas with zoom/pan and dependency lines
-            TimelineCanvas(
-                zoom = zoom,
-                offset = offset,
-                nodePositions = nodePositions,
-                graph = graph,
-                highlightedNodes = highlightedNodes,
-                criticalPathNodes = criticalPathNodes,
-                dragLinkState = dragLinkState,
-                onZoomChange = { newZoom ->
-                    viewModel.timelineZoom.value = newZoom
-                },
-                onOffsetChange = { newOffset ->
-                    viewModel.timelineOffset.value = newOffset
-                },
-                onTapEmptySpace = {
-                    viewModel.clearHighlight()
-                }
-            ) {
-                // Render TimelineNode composables positioned absolutely via Modifier.offset
-                for (task in tasks) {
-                    val position = nodePositions[task.id] ?: continue
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .onSizeChanged { viewportPx = it }
+        ) {
+            if (visibleTasks.isEmpty()) {
+                Text(
+                    text = EMPTY_MESSAGE,
+                    color = Color(0xFF4A2C2A),
+                    fontSize = 16.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(32.dp)
+                )
+            } else {
+                TimelineCanvas(
+                    zoom = zoom,
+                    offset = offset,
+                    layout = layout,
+                    nodeRects = nodeRects,
+                    graph = graph,
+                    highlightedNodeId = highlightId,
+                    criticalPathActive = criticalPathActive,
+                    criticalPathNodes = criticalPathNodes,
+                    completedNodeIds = completedIds,
+                    dragLinkState = dragLinkState,
+                    onZoomChange = { viewModel.timelineZoom.value = it },
+                    onOffsetChange = { viewModel.timelineOffset.value = it },
+                    onTapEmptySpace = {
+                        highlightId = null
+                        viewModel.clearHighlight()
+                    }
+                ) {
+                    for (task in visibleTasks) {
+                        val position = layout.positions[task.id] ?: continue
+                        val isHighlighted = task.id in highlightedNodes
+                        val isCritical = criticalPathActive && task.id in criticalPathNodes
+                        val isComplete = isTimelineComplete(task.status)
 
-                    val isHighlighted = task.id in highlightedNodes
-                    val isCriticalPath = task.id in criticalPathNodes
-                    val isGreyedOut = greyOutCompleted && task.status == "Complete"
-                    val isLinkSourceNode = linkSource == task.id
+                        // Dragging a node is for linking; disable it while Link Mode taps are used
+                        val dragEnabled = !linkMode
 
-                    // Disable drag-to-link when in Link Mode (use tap-based linking instead)
-                    val dragEnabled = !linkMode
-
-                    Box(
-                        modifier = Modifier.offset {
-                            IntOffset(position.x.toInt(), position.y.toInt())
-                        }
-                    ) {
-                        TimelineNode(
-                            chit = task,
-                            isHighlighted = isHighlighted,
-                            isCriticalPath = isCriticalPath,
-                            isGreyedOut = isGreyedOut,
-                            isLinkSource = isLinkSourceNode,
-                            dragToLinkEnabled = dragEnabled,
-                            onTap = {
-                                if (linkMode) {
-                                    // Link Mode: handle source/target tap
-                                    handleLinkModeTap(
-                                        tappedNodeId = task.id,
-                                        viewModel = viewModel,
-                                        onCycleDetected = {
-                                            Toast.makeText(
-                                                context,
-                                                "Cannot create circular dependency",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        },
-                                        onLinkCreated = {
-                                            Toast.makeText(
-                                                context,
-                                                "Dependency created",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    )
-                                } else {
-                                    // Normal mode: highlight node and connected neighbors
-                                    viewModel.highlightNode(task.id)
-                                }
-                            },
-                            onDoubleTap = {
-                                // Navigate to chit editor
-                                onOpenEditor(task.id)
-                            },
-                            onLongPress = {
-                                // Show context menu
-                                contextMenuChit = task
-                                contextMenuExpanded = true
-                            },
-                            onDragLinkStart = { startOffset ->
-                                // Convert node-local offset to canvas-space position
-                                val canvasPosition = Offset(
-                                    x = position.x + startOffset.x,
-                                    y = position.y + startOffset.y
-                                )
-                                viewModel.startDragLink(task.id, canvasPosition)
-                            },
-                            onDragLinkMove = { moveOffset ->
-                                // Convert node-local offset to canvas-space position
-                                val canvasPosition = Offset(
-                                    x = position.x + moveOffset.x,
-                                    y = position.y + moveOffset.y
-                                )
-                                viewModel.updateDragLinkPosition(canvasPosition)
-                            },
-                            onDragLinkEnd = { endOffset ->
-                                // Convert node-local offset to canvas-space position
-                                val canvasPosition = Offset(
-                                    x = position.x + endOffset.x,
-                                    y = position.y + endOffset.y
-                                )
-                                // Hit test to find target node
-                                val targetNodeId = hitTestNode(
-                                    touchPosition = canvasPosition,
-                                    nodePositions = nodePositions,
-                                    excludeNodeId = task.id,
-                                    density = density.density
-                                )
-                                if (targetNodeId != null) {
-                                    // Dropped on a valid target — create dependency
-                                    viewModel.completeDragLink(targetNodeId) { result ->
-                                        when (result) {
-                                            TasksViewModel.AddDependencyResult.SUCCESS -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Dependency created",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            TasksViewModel.AddDependencyResult.CYCLE_DETECTED -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Cannot create circular dependency",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            TasksViewModel.AddDependencyResult.ALREADY_EXISTS -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Dependency already exists",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            TasksViewModel.AddDependencyResult.NOT_FOUND -> {
-                                                Toast.makeText(
-                                                    context,
-                                                    "Task not found",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // Dropped on empty space — cancel
-                                    viewModel.cancelDragLink()
-                                }
-                            }
+                        // Pointer offsets inside a node arrive in px; the canvas works in dp
+                        fun toCanvas(local: Offset) = Offset(
+                            position.x + local.x / density.density,
+                            position.y + local.y / density.density
                         )
+
+                        Box(
+                            modifier = Modifier.offset(position.x.dp, position.y.dp)
+                        ) {
+                            TimelineNode(
+                                chit = task,
+                                zoomLevel = zoomLevel,
+                                isHighlighted = isHighlighted,
+                                isCriticalPath = isCritical,
+                                isDimmed = criticalPathActive && !isCritical,
+                                isGreyedOut = greyOutCompleted && isComplete,
+                                isLinkSource = linkSource == task.id,
+                                dragToLinkEnabled = dragEnabled,
+                                onTap = {
+                                    if (linkMode) {
+                                        handleLinkModeTap(
+                                            tappedNodeId = task.id,
+                                            viewModel = viewModel,
+                                            onCycleDetected = {
+                                                Toast.makeText(context, "Cannot create circular dependency", Toast.LENGTH_SHORT).show()
+                                            },
+                                            onLinkCreated = {
+                                                Toast.makeText(context, "Dependency created", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    } else if (highlightId == task.id) {
+                                        highlightId = null
+                                        viewModel.clearHighlight()
+                                    } else {
+                                        highlightId = task.id
+                                        viewModel.highlightNode(task.id)
+                                    }
+                                },
+                                onDoubleTap = { onOpenEditor(task.id) },
+                                onLongPress = {
+                                    contextMenuChit = task
+                                    contextMenuExpanded = true
+                                },
+                                onDragLinkStart = { viewModel.startDragLink(task.id, toCanvas(it)) },
+                                onDragLinkMove = { viewModel.updateDragLinkPosition(toCanvas(it)) },
+                                onDragLinkEnd = { endOffset ->
+                                    val targetNodeId = hitTestNode(
+                                        touchPosition = toCanvas(endOffset),
+                                        nodeRects = nodeRects,
+                                        excludeNodeId = task.id
+                                    )
+                                    if (targetNodeId != null) {
+                                        viewModel.completeDragLink(targetNodeId) { result ->
+                                            val message = when (result) {
+                                                TasksViewModel.AddDependencyResult.SUCCESS -> "Dependency created"
+                                                TasksViewModel.AddDependencyResult.CYCLE_DETECTED -> "Cannot create circular dependency"
+                                                TasksViewModel.AddDependencyResult.ALREADY_EXISTS -> "Dependency already exists"
+                                                TasksViewModel.AddDependencyResult.NOT_FOUND -> "Task not found"
+                                            }
+                                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        viewModel.cancelDragLink()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
 
-            // Zoom controls positioned at bottom-right
+            // Zoom controls at bottom-left (bottom-right is covered by the New FAB)
             TimelineZoomControls(
                 viewModel = viewModel,
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.BottomStart)
                     .padding(16.dp)
             )
 
@@ -284,7 +261,7 @@ fun TimelineView(
                         contextMenuChit = null
                     },
                     chit = contextMenuChit!!,
-                    allTasks = tasks,
+                    allTasks = visibleTasks,
                     onAddDependency = {
                         // Enter Link Mode with this node as source
                         viewModel.linkMode.value = true
@@ -299,5 +276,46 @@ fun TimelineView(
                 )
             }
         }
+    }
+}
+
+// ─── Diagnostics ────────────────────────────────────────────────────────────────
+
+/**
+ * Writes the full computed timeline layout to the client log (/api/client-log):
+ * counts, mode, canvas geometry, lanes, markers, and every node's position.
+ * Split into chunks so a large task list doesn't produce one giant entry.
+ */
+private fun logTimelineLayout(
+    viewModel: TasksViewModel,
+    inputCount: Int,
+    visible: List<ChitEntity>,
+    mode: TimelineOrderMode,
+    layout: TimelineLayout,
+    zoom: Float,
+    offset: Offset,
+    density: Float,
+    viewportPx: androidx.compose.ui.unit.IntSize
+) {
+    val dated = visible.count { !it.dueDatetime.isNullOrEmpty() }
+    viewModel.reportTimelineLog(
+        "[Timeline] render input=$inputCount visible=${visible.size} dated=$dated undated=${visible.size - dated} " +
+            "mode=$mode zoom=${"%.2f".format(zoom)} offsetPx=(${offset.x.toInt()},${offset.y.toInt()}) " +
+            "density=$density viewportPx=${viewportPx.width}x${viewportPx.height} " +
+            "canvasDp=${layout.canvasWidth.toInt()}x${layout.canvasHeight.toInt()} positioned=${layout.positions.size} " +
+            "showLanes=${layout.showLanes} datedTop=${layout.datedTop} datedH=${layout.datedHeight} " +
+            "dividerY=${layout.dividerY} undatedTop=${layout.undatedTop} undatedH=${layout.undatedHeight} " +
+            "markers=${layout.markers.joinToString { "${it.label}@${it.x.toInt()}" }}"
+    )
+    val distinctSpots = layout.positions.values.map { it.x.toInt() to it.y.toInt() }.toSet().size
+    viewModel.reportTimelineLog("[Timeline] distinct node positions=$distinctSpots of ${layout.positions.size}")
+    visible.chunked(15).forEachIndexed { chunkIdx, chunk ->
+        val lines = chunk.joinToString(" | ") { c ->
+            val p = layout.positions[c.id]
+            "${c.id.take(8)} '${(c.title ?: "").take(24)}' st=${c.status} due=${c.dueDatetime?.take(10)} " +
+                "prereqs=${c.prerequisites?.size ?: 0} " +
+                (if (p == null) "NO-POSITION" else "lane=${p.lane} x=${p.x.toInt()} y=${p.y.toInt()}")
+        }
+        viewModel.reportTimelineLog("[Timeline] nodes[$chunkIdx]: $lines")
     }
 }

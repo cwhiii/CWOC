@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cwoc.app.data.local.entity.ChitEntity
 import com.cwoc.app.data.repository.ChitRepository
+import com.cwoc.app.util.parseStoredDateTime
 import com.cwoc.app.data.repository.SettingsRepository
 import com.cwoc.app.data.sync.SyncState
 import com.cwoc.app.data.sync.SyncStateManager
@@ -423,17 +424,7 @@ class CalendarViewModel @Inject constructor(
         } catch (_: Exception) { emptyList() }
     }
 
-    private fun parseLocalDateTime(dateStr: String?): LocalDateTime? {
-        if (dateStr.isNullOrBlank()) return null
-        return try {
-            val cleaned = dateStr.replace("Z", "")
-            if (cleaned.contains("T")) {
-                LocalDateTime.parse(cleaned, java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            } else {
-                LocalDate.parse(cleaned).atStartOfDay()
-            }
-        } catch (_: Exception) { null }
-    }
+    private fun parseLocalDateTime(dateStr: String?): LocalDateTime? = parseStoredDateTime(dateStr)
 
     private fun getDateRange(date: LocalDate, mode: CalendarViewMode, xDayCount: Int): Pair<String, String> {
         return when (mode) {

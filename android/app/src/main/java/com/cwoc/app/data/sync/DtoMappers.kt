@@ -154,7 +154,9 @@ fun ChitDto.toEntity(syncedAt: String, gson: Gson): ChitEntity {
             else -> null
         },
         // Attachments
-        attachments = attachments.toJsonString(gson),
+        // Older servers sent attachments as raw JSON text; store it as-is rather than
+        // encoding it a second time (which made every attachment list unreadable).
+        attachments = (attachments as? String) ?: attachments.toJsonString(gson),
         // Checklist/thread fields
         checklistAutosave = checklist_autosave?.toString(),
         nestThreadId = nest_thread_id,

@@ -1,89 +1,113 @@
 package com.cwoc.app.ui.screens.tasks
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cwoc.app.data.local.entity.ChitEntity
 import com.cwoc.app.ui.components.CwocChitCardStyle
 
-// ─── Constants ──────────────────────────────────────────────────────────────────
+// ─── Zoom level (web: tl-zoom-far / medium / close, mobile widths) ─────────────
 
-private val NODE_WIDTH = 120.dp
-private val NODE_HEIGHT = 60.dp
-private val NODE_CORNER_RADIUS = 8.dp
-private val NODE_BORDER_WIDTH = 2.dp
-private val HIGHLIGHT_BORDER_WIDTH = 3.dp
-private val CRITICAL_PATH_BORDER_WIDTH = 3.dp
-private val LINK_SOURCE_BORDER_WIDTH = 3.dp
+/**
+ * Zoom level buckets that control node size and detail, matching the web's
+ * `.tl-zoom-*` classes at the mobile breakpoint (<= 768px):
+ * far (<= 60%): 140x52, title only; medium (<= 150%): 170x56, title + status;
+ * close (> 150%): 200x72, title + status.
+ */
+enum class TimelineZoomLevel(val width: Float, val height: Float, val showStatus: Boolean) {
+    FAR(140f, 52f, false),
+    MEDIUM(170f, 56f, true),
+    CLOSE(200f, 72f, true);
 
-// Status → border color mapping (matches TasksScreen statusColor)
-private fun statusBorderColor(status: String?): Color = when (status) {
-    "ToDo" -> Color(0xFF8B5A2B)
-    "In Progress" -> Color(0xFFD68A59)
-    "Blocked" -> Color(0xFFB22222)
-    "Complete" -> Color(0xFF5A8A5B)
-    "Rejected" -> Color(0xFF9E9E9E)
-    else -> Color(0xFF5C4A3A)
+    companion object {
+        fun forZoom(zoom: Float): TimelineZoomLevel {
+            val pct = zoom * 100f
+            return when {
+                pct <= 60f -> FAR
+                pct <= 150f -> MEDIUM
+                else -> CLOSE
+            }
+        }
+    }
 }
 
-// Critical path border color (distinct red-orange)
-private val CriticalPathColor = Color(0xFFE65100)
+// ─── Constants ──────────────────────────────────────────────────────────────────
 
-// Highlight border color (brighter gold)
-private val HighlightBorderColor = Color(0xFFD4A017)
+private val NODE_CORNER_RADIUS = 6.dp
+private val NODE_BORDER_WIDTH = 2.dp
+private val OUTLINE_BORDER_WIDTH = 3.dp
 
-// Link source indicator color (teal pulsing)
-private val LinkSourceColor = Color(0xFF008080)
+/** Default node background (web: #fffaf0). */
+private val NodeDefaultBg = Color(0xFFFFFAF0)
+
+/** Node text color (web: #1a1208). */
+private val NodeTextColor = Color(0xFF1A1208)
+
+/** Gold used for critical path and link source (web: #d4af37). */
+private val GoldColor = Color(0xFFD4AF37)
+
+/** Web status border colors: todo brown, in progress green, blocked red, complete grey. */
+private fun statusBorderColor(status: String?): Color {
+    return when ((status ?: "").lowercase().replace(" ", "")) {
+        "inprogress" -> Color(0xFF2E7D32)
+        "blocked" -> Color(0xFFC0392B)
+        "complete", "rejected" -> Color(0xFF999999)
+        else -> Color(0xFF8B4513)
+    }
+}
+
+/** True for statuses the web treats as finished (complete / rejected). */
+fun isTimelineComplete(status: String?): Boolean {
+    val s = (status ?: "").lowercase().replace(" ", "")
+    return s == "complete" || s == "rejected"
+}
+
+/** Web: filter grayscale(85%). Blends a color toward its luminance gray. */
+private fun greyscale85(color: Color): Color {
+    val lum = 0.299f * color.red + 0.587f * color.green + 0.114f * color.blue
+    val gray = Color(lum, lum, lum, color.alpha)
+    return androidx.compose.ui.graphics.lerp(color, gray, 0.85f)
+}
 
 // ─── TimelineNode Composable ────────────────────────────────────────────────────
 
 /**
- * Renders a single task node in the timeline dependency graph.
+ * A single task node, styled like the web's `.timeline-node`:
+ * ivory (or chit color) card, 2dp status-colored border, bold title, and a
+ * "Status · Severity · Priority" line at medium/close zoom.
  *
- * Visual states:
- * - Default: chit color background with status-based border
- * - Greyed out: grayscale + reduced opacity (completed tasks when toggle active)
- * - Highlighted: brighter border, slight elevation
- * - Critical path: distinct orange border
- * - Link source: dashed teal border indicator
+ * States: highlighted (shadow), critical path (gold border + glow), link source
+ * (gold outline), greyed-out completed (85% grayscale + 50% opacity),
+ * dimmed (non-critical while critical path active, 40% opacity).
  *
- * Gesture disambiguation:
- * - Single tap → highlight node and connected neighbors
- * - Double tap → open chit editor
- * - Long press without drag → context menu (onLongPress)
- * - Long press + drag → drag-to-link dependency creation
+ * Gestures: tap, double-tap (open editor), long-press (context menu),
+ * long-press + drag (drag-to-link).
  */
 @Composable
 fun TimelineNode(
     chit: ChitEntity,
+    zoomLevel: TimelineZoomLevel,
     isHighlighted: Boolean,
     isCriticalPath: Boolean,
+    isDimmed: Boolean,
     isGreyedOut: Boolean,
     isLinkSource: Boolean,
     dragToLinkEnabled: Boolean = true,
@@ -94,74 +118,67 @@ fun TimelineNode(
     onDragLinkMove: ((Offset) -> Unit)? = null,
     onDragLinkEnd: ((Offset) -> Unit)? = null
 ) {
-    // Resolve background color from chit's custom color
-    val bgColor = remember(chit.color) {
-        CwocChitCardStyle.resolveChitBgColor(chit.color)
+    val hasCustomColor = !chit.color.isNullOrBlank() && chit.color != "transparent" &&
+        chit.color != "null" && chit.color != "undefined" && chit.color!!.trim() != "#"
+    val baseBg = remember(chit.color) {
+        if (hasCustomColor) CwocChitCardStyle.resolveChitBgColor(chit.color) else NodeDefaultBg
     }
-    val textColor = remember(bgColor) {
-        CwocChitCardStyle.contrastTextColor(bgColor)
-    }
+    val bgColor = if (isGreyedOut) greyscale85(baseBg) else baseBg
+    val baseBorder = statusBorderColor(chit.status)
 
-    // Determine border based on visual state priority:
-    // link source > critical path > highlighted > default (status-based)
     val borderColor = when {
-        isLinkSource -> LinkSourceColor
-        isCriticalPath -> CriticalPathColor
-        isHighlighted -> HighlightBorderColor
-        else -> statusBorderColor(chit.status)
+        isLinkSource -> GoldColor
+        isCriticalPath -> GoldColor
+        isGreyedOut -> greyscale85(baseBorder)
+        else -> baseBorder
     }
-    val borderWidth = when {
-        isLinkSource -> LINK_SOURCE_BORDER_WIDTH
-        isCriticalPath -> CRITICAL_PATH_BORDER_WIDTH
-        isHighlighted -> HIGHLIGHT_BORDER_WIDTH
-        else -> NODE_BORDER_WIDTH
+    val borderWidth = if (isLinkSource) OUTLINE_BORDER_WIDTH else NODE_BORDER_WIDTH
+    val elevation = when {
+        isLinkSource || isCriticalPath -> 8.dp
+        isHighlighted -> 6.dp
+        else -> 0.dp
     }
-
-    // Elevation for highlighted state
-    val elevation = if (isHighlighted) 4.dp else 1.dp
+    val nodeAlpha = when {
+        isHighlighted -> 1f
+        isGreyedOut -> 0.5f
+        isDimmed -> 0.4f
+        else -> 1f
+    }
 
     val shape = RoundedCornerShape(NODE_CORNER_RADIUS)
+    val isDragging = remember { booleanArrayOf(false) }
 
-    // Track whether a drag started (to suppress onLongPress when dragging)
-    var isDragging = remember { false }
+    val statusText = remember(chit.status, chit.severity, chit.priority) {
+        listOfNotNull(chit.status, chit.severity, chit.priority)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+    }
 
-    Box(
+    Column(
         modifier = Modifier
-            .size(NODE_WIDTH, NODE_HEIGHT)
-            // Grey-out: grayscale + reduced opacity for completed tasks
-            .graphicsLayer {
-                if (isGreyedOut) {
-                    alpha = 0.4f
-                }
-            }
-            // Elevation for highlighted nodes
-            .shadow(elevation = elevation, shape = shape)
-            // Background
+            .size(zoomLevel.width.dp, zoomLevel.height.dp)
+            .graphicsLayer { alpha = nodeAlpha }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = if (isCriticalPath || isLinkSource) GoldColor else Color.Black,
+                spotColor = if (isCriticalPath || isLinkSource) GoldColor else Color.Black
+            )
             .clip(shape)
             .background(bgColor)
-            // Border — dashed for link source, solid otherwise
-            .then(
-                if (isLinkSource) {
-                    Modifier.dashedBorder(borderWidth, borderColor, NODE_CORNER_RADIUS)
-                } else {
-                    Modifier.border(borderWidth, borderColor, shape)
-                }
-            )
-            // Drag-to-link gesture: long-press + drag
+            .border(borderWidth, borderColor, shape)
             .then(
                 if (dragToLinkEnabled && onDragLinkStart != null && onDragLinkMove != null && onDragLinkEnd != null) {
                     Modifier.dragToLinkGesture(
                         nodeId = chit.id,
                         enabled = true,
                         onDragStart = { position ->
-                            isDragging = true
+                            isDragging[0] = true
                             onDragLinkStart(position)
                         },
-                        onDrag = { position ->
-                            onDragLinkMove(position)
-                        },
+                        onDrag = { position -> onDragLinkMove(position) },
                         onDragEnd = { position ->
-                            isDragging = false
+                            isDragging[0] = false
                             onDragLinkEnd(position)
                         }
                     )
@@ -169,60 +186,33 @@ fun TimelineNode(
                     Modifier
                 }
             )
-            // Gesture handling: single tap, double tap, long press (context menu only when not dragging)
             .pointerInput(chit.id) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = { onDoubleTap() },
-                    onLongPress = {
-                        if (!isDragging) {
-                            onLongPress()
-                        }
-                    }
+                    onLongPress = { if (!isDragging[0]) onLongPress() }
                 )
             }
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = chit.title ?: "Untitled",
-            color = if (isGreyedOut) textColor.copy(alpha = 0.6f) else textColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
+            text = chit.title?.takeIf { it.isNotBlank() } ?: "(Untitled)",
+            color = NodeTextColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-// ─── Dashed Border Modifier ─────────────────────────────────────────────────────
-
-/**
- * Custom modifier that draws a dashed border around the composable.
- * Used for the link-source indicator state.
- */
-private fun Modifier.dashedBorder(
-    width: Dp,
-    color: Color,
-    cornerRadius: Dp
-): Modifier = this.drawBehind {
-    val strokeWidth = width.toPx()
-    val dashLength = 8.dp.toPx()
-    val gapLength = 4.dp.toPx()
-    val radius = cornerRadius.toPx()
-
-    drawRoundRect(
-        color = color,
-        size = Size(size.width - strokeWidth, size.height - strokeWidth),
-        topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
-        cornerRadius = CornerRadius(radius, radius),
-        style = Stroke(
-            width = strokeWidth,
-            pathEffect = PathEffect.dashPathEffect(
-                floatArrayOf(dashLength, gapLength),
-                phase = 0f
+        if (zoomLevel.showStatus && statusText.isNotEmpty()) {
+            Text(
+                text = statusText,
+                color = if (isTimelineComplete(chit.status)) Color(0xFF888888) else NodeTextColor.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
             )
-        )
-    )
+        }
+    }
 }

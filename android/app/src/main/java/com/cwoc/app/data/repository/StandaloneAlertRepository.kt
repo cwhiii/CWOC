@@ -6,6 +6,7 @@ import com.cwoc.app.data.remote.CwocApiService
 import com.cwoc.app.data.remote.dto.StandaloneAlertDto
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,7 +32,8 @@ class StandaloneAlertRepository @Inject constructor(
             val response = apiService.getStandaloneAlerts()
             if (response.isSuccessful) {
                 val dtos = response.body() ?: emptyList()
-                val entities = dtos.map { it.toEntity() }
+                // Alerts deleted during an undo window stay hidden until the delete is final
+                val entities = dtos.map { it.toEntity() }.filter { !pendingDeletes.containsKey(it.id) }
                 standaloneAlertDao.deleteAll()
                 standaloneAlertDao.insertAll(entities)
                 android.util.Log.d("CWOC_STANDALONE", "fetchAndCache: cached ${entities.size} independent alerts")
@@ -141,6 +143,46 @@ class StandaloneAlertRepository @Inject constructor(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    // ── Delete with undo ────────────────────────────────────────────────────
+    // beginDelete hides the alert locally (so the alarm stops being scheduled);
+    // undoDelete puts it back; finalizeDelete deletes it on the server.
+
+    /** Alerts hidden by [beginDelete] and not yet finalized, by id. */
+    private val pendingDeletes = java.util.concurrent.ConcurrentHashMap<String, StandaloneAlertEntity>()
+
+    /** Hide an alert locally pending undo. Returns the removed alert, or null if not found. */
+    suspend fun beginDelete(id: String): StandaloneAlertEntity? {
+        val entity = standaloneAlertDao.getAll().first().firstOrNull { it.id == id }
+        if (entity == null) {
+            android.util.Log.e("CWOC_STANDALONE", "beginDelete: alert $id not found locally")
+            return null
+        }
+        pendingDeletes[id] = entity
+        standaloneAlertDao.deleteById(id)
+        android.util.Log.d("CWOC_STANDALONE", "beginDelete: $id (${entity.type}) hidden pending undo")
+        return entity
+    }
+
+    /** Restore an alert hidden by [beginDelete]. */
+    suspend fun undoDelete(id: String): Boolean {
+        val entity = pendingDeletes.remove(id) ?: return false
+        standaloneAlertDao.insert(entity)
+        android.util.Log.d("CWOC_STANDALONE", "undoDelete: $id restored")
+        return true
+    }
+
+    /** Delete a pending alert on the server; on failure it's restored locally. */
+    suspend fun finalizeDelete(id: String): Result<Unit> {
+        if (!pendingDeletes.containsKey(id)) return Result.success(Unit) // undone already
+        val result = delete(id)
+        val entity = pendingDeletes.remove(id)
+        result.onFailure { e ->
+            android.util.Log.e("CWOC_STANDALONE", "finalizeDelete: $id failed, restoring: ${e.message}", e)
+            entity?.let { standaloneAlertDao.insert(it) }
+        }
+        return result
     }
 
     /** Converts a StandaloneAlertDto to a StandaloneAlertEntity for Room storage. */

@@ -16,7 +16,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
 
-from src.backend.db import DB_PATH, deserialize_json_field, serialize_json_field
+from src.backend.db import DB_PATH, deserialize_json_field, serialize_json_field, get_next_sync_version
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +97,20 @@ def _load_attachments(cursor, chit_id: str) -> list:
 
 
 def _save_attachments(cursor, chit_id: str, attachments: list):
-    """Save the attachments JSON array back to the chit."""
+    """Save the attachments JSON array back to the chit.
+
+    Bumps sync_version so mobile devices pull the change; without it an
+    attachment added or removed on the web never reaches the app.
+    """
     now = datetime.now(timezone.utc).isoformat()
+    sync_version = get_next_sync_version(cursor)
     cursor.execute(
-        "UPDATE chits SET attachments = ?, modified_datetime = ? WHERE id = ?",
-        (serialize_json_field(attachments), now, chit_id),
+        "UPDATE chits SET attachments = ?, modified_datetime = ?, sync_version = ? WHERE id = ?",
+        (serialize_json_field(attachments), now, sync_version, chit_id),
+    )
+    logger.info(
+        "[ATTACH] chit %s attachments saved: count=%d sync_version=%d rows_updated=%d",
+        chit_id, len(attachments), sync_version, cursor.rowcount,
     )
 
 

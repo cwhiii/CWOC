@@ -25,7 +25,7 @@ The Omni View displays up to 8 configurable sections in a two-column layout (sin
 - **⏰ Chrono Anchored** — Timed events happening today, with time-until badges (e.g., "in 45 min"). Renders identically to the itinerary view
 - **🔜 On Deck** — All-day events today, untimed tasks due today, and habits due today. Habits show a 🔥 streak counter
 - **🗓️ Soon** — Items due this week (not today)
-- **📧 Email** — Unread emails from Omni-enabled bundles, 3 at a time with pagination. Email cards support all standard actions (swipe, mark read, reply)
+- **📧 Email** — The newest unread inbox emails from every email account, regardless of bundle, 3 at a time (or your Omni email count) with Previous/Next paging. Email cards support all standard actions (swipe, mark read, reply)
 - **📝 Pinned Notes** — Pinned chits that are notes, rendered as compact cards
 - **☑️ Pinned Checklists** — Pinned chits with checklist items, with inline check/uncheck
 
@@ -41,14 +41,14 @@ Configure the Omni View layout in **[Settings → 🔮 Omni View](/frontend/html
 
 ## Filter Locking
 
-The Omni View starts with a base filter (today's itinerary + pinned + unread Omni-enabled email) that cannot be removed. Standard sidebar filters (status, tags, priority, people, text) narrow results further on top of this base.
+The Omni View starts with a base filter (today's itinerary + pinned + unread inbox email) that cannot be removed. Standard sidebar filters (status, tags, priority, people, text) narrow results further on top of this base.
 
 - **🔒 Lock Filters** — When the Omni View is active, a 🔒 button appears in the sidebar filter section. Click it to save the current filters as Omni View defaults. Next time you open the Omni View, these filters are pre-applied
 - **Clear Defaults** — Remove locked filter defaults from [Settings → Omni View](/frontend/html/settings.html#omni-view)
 
 ## Bundle Omni View Toggles
 
-Control which email bundles appear in the Omni View email section:
+**Note:** the Omni View email section no longer depends on these toggles. It always shows the newest unread inbox emails from every account. The toggles remain for now but have no effect on that section.
 
 - **Bundle editor modal** — Each bundle has an "Include in Omni View" checkbox in its create/edit modal
 - **[Settings → Omni View](/frontend/html/settings.html#omni-view)** — Lists all bundles with Omni View checkboxes for quick toggling

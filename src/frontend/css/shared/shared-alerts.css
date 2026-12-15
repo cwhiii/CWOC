@@ -2,10 +2,65 @@
  * shared-alerts.css — styles for the alert UI that appears on EVERY page
  * that loads shared-alarms.js / shared-sounds.js (dashboard, editor, and all
  * secondary pages), so it doesn't depend on shared-editor.css or shared-page.css.
+ *   - Undo toast (cwocUndoToast in shared-utils.js) — moved here from
+ *     shared-page.css because the dashboard doesn't load shared-page.css
  *   - Chit notification toast (_showGlobalToast in shared-alarms.js)
  *   - Sound picker (cwocBuildSoundPicker / cwocBuildAlertSoundRow)
  * ══════════════════════════════════════════════════════════════════════════ */
 
+/* ── Alert cards: one control height for the top row and the day circles ── */
+:root {
+    --cwoc-alert-ctl-h: 30px;
+}
+@media (max-width: 600px) {
+    :root {
+        --cwoc-alert-ctl-h: 36px;
+    }
+}
+/* Every alert card's top row (alarm, timer, stopwatch; board and editor):
+   all buttons, fields, and labels share one height */
+.cwoc-alert-top-row button,
+.cwoc-alert-top-row input:not([type="checkbox"]):not([type="radio"]),
+.cwoc-alert-top-row label {
+    height: var(--cwoc-alert-ctl-h);
+    min-height: var(--cwoc-alert-ctl-h);
+    box-sizing: border-box;
+}
+.cwoc-alert-top-row button,
+.cwoc-alert-top-row label {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Ephemeral Alarm button (🗑): removes the alarm once it is dismissed. Same look as
+   the day circles (here, not shared-editor.css, so the Quick Alert form on any page has it): grey and faded when off, red when on. Unavailable (always off)
+   while any repeat day is selected. */
+.cwoc-alarm-eph {
+    flex: 0 0 auto;
+    width: var(--cwoc-alert-ctl-h, 30px);
+    height: var(--cwoc-alert-ctl-h, 30px);
+    box-sizing: border-box;
+    padding: 0;
+    border: 1px solid #a9a39a;
+    border-radius: 50%;
+    background: #d9d6d0;
+    font-size: 14px;
+    line-height: 1;
+    opacity: 0.5;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+.cwoc-alarm-eph.cwoc-alarm-eph-on {
+    background: #c62828;
+    border-color: #8e1b1b;
+    opacity: 1;
+}
+.cwoc-alarm-eph.cwoc-alarm-eph-locked {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
 /* ── Chit notification toast ── */
 .cwoc-notif-toast {
     position: fixed;
@@ -109,19 +164,47 @@
 .cwoc-sound-preview-btn:hover {
     background: #6b4e31;
 }
+/* Per-alert 🔊 button: greyed out while the alert uses its default sound,
+   colored once it has its own; it shows/hides the picker panel. */
+.cwoc-sound-toggle-btn {
+    flex: 0 0 auto;
+    min-width: 34px;
+    min-height: 30px;
+    padding: 0 6px;
+    font-size: 15px;
+    line-height: 1;
+    background: #e4e1dc;
+    border: 1px solid #b8b2a8;
+    border-radius: 4px;
+    cursor: pointer;
+    filter: grayscale(1);
+    opacity: 0.75;
+}
+.cwoc-sound-toggle-btn:hover {
+    opacity: 1;
+}
+.cwoc-sound-toggle-btn.cwoc-sound-custom {
+    background: #f3c66b;
+    border-color: #8b5a2b;
+    filter: none;
+    opacity: 1;
+}
+.cwoc-sound-toggle-btn.cwoc-sound-open {
+    box-shadow: inset 0 0 0 2px #6b4e31;
+}
+.cwoc-sound-panel {
+    flex: 1 1 100%;
+    margin-top: 0.3em;
+}
+.cwoc-sound-panel[hidden] {
+    display: none;
+}
 .cwoc-alert-sound-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    flex: 1 1 100%;
     margin-top: 0.25em;
-    font-size: 14px;
-}
-.cwoc-alert-sound-label {
-    flex: 0 0 auto;
-    white-space: nowrap;
-    font-weight: bold;
-    color: #1a1208;
 }
 .cwoc-alert-sound-dimmed {
     opacity: 0.75;
@@ -134,10 +217,117 @@
     .cwoc-sound-preview-btn {
         min-height: 44px;
     }
-    .cwoc-alert-sound-row {
-        flex-wrap: wrap;
+    .cwoc-sound-toggle-btn {
+        min-width: 44px;
+        min-height: 40px;
     }
-    .cwoc-alert-sound-row .cwoc-sound-picker {
-        flex: 1 1 100%;
+}
+
+/* ── Undo Toast (shared across all pages) ──────────────────────────────── */
+.cwoc-undo-toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    background: #fff5e6;
+    border: 2px solid #8b5a2b;
+    border-radius: 8px;
+    padding: 0.75em 1.2em 0.5em;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+    min-width: 280px;
+    max-width: 420px;
+    font-family: 'Lora', Georgia, serif;
+}
+
+.cwoc-undo-toast .cwoc-undo-msg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8em;
+    margin-bottom: 0.5em;
+}
+
+.cwoc-undo-toast .cwoc-undo-msg {
+    font-size: 0.9em;
+    color: #1a1208;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.cwoc-undo-toast .cwoc-undo-btn {
+    padding: 8px 16px;
+    cursor: pointer;
+    font-weight: bold;
+    border: 1px solid #8b5a2b;
+    border-radius: 4px;
+    background: #f5e6cc;
+    color: #1a1208;
+    font-family: inherit;
+    flex-shrink: 0;
+    transition: background 0.15s;
+    min-height: 36px;
+    font-size: 0.9em;
+}
+
+.cwoc-undo-toast .cwoc-undo-btn:hover {
+    background: #e8d5b0;
+}
+
+.cwoc-undo-toast .cwoc-undo-bar-outer {
+    width: 100%;
+    height: 6px;
+    background: #f5e6cc;
+    border: 1px solid #8b4513;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.cwoc-undo-toast .cwoc-undo-bar-inner {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #d4af37 0%, #c8965a 60%, #8b4513 100%);
+    transition: width 0.1s linear;
+    border-radius: 3px;
+}
+
+/* ── Undo Toast: Mobile (≤768px) ── */
+@media (max-width: 768px) {
+    .cwoc-undo-toast {
+        bottom: 16px;
+        left: 12px;
+        right: 12px;
+        transform: none;
+        min-width: 0;
+        max-width: none;
+        width: auto;
+    }
+    .cwoc-undo-toast .cwoc-undo-btn {
+        min-height: 44px;
+        padding: 10px 18px;
+        font-size: 1em;
+    }
+    .cwoc-undo-toast .cwoc-undo-bar-outer {
+        height: 8px;
+    }
+}
+
+/* ── Undo Toast: Small Mobile (≤480px) ─────────────────────────────────── */
+@media (max-width: 480px) {
+    .cwoc-undo-toast {
+        bottom: 12px;
+        left: 8px;
+        right: 8px;
+        padding: 0.6em 0.8em 0.4em;
+    }
+
+    .cwoc-undo-toast .cwoc-undo-msg-row {
+        gap: 0.5em;
+    }
+
+    .cwoc-undo-toast .cwoc-undo-msg {
+        font-size: 0.85em;
     }
 }

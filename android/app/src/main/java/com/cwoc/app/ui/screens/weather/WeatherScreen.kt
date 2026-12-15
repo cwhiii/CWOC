@@ -29,8 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.cwoc.app.ui.components.PullToRefreshListScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -67,7 +66,6 @@ fun WeatherScreen(
     val forecasts by viewModel.forecasts.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
     val period by viewModel.period.collectAsState()
     val periodOffset by viewModel.periodOffset.collectAsState()
     val periodLabel by viewModel.periodLabel.collectAsState()
@@ -77,21 +75,6 @@ fun WeatherScreen(
     val rowOrder by viewModel.rowOrder.collectAsState()
     val chits by viewModel.chits.collectAsState()
     val cityForecasts by viewModel.cityForecasts.collectAsState()
-
-    val pullToRefreshState = rememberPullToRefreshState()
-
-    if (pullToRefreshState.isRefreshing) {
-        LaunchedEffect(true) {
-            viewModel.refresh()
-        }
-    }
-
-    // End the pull-to-refresh indicator when ViewModel finishes refreshing
-    LaunchedEffect(isRefreshing) {
-        if (!isRefreshing && pullToRefreshState.isRefreshing) {
-            pullToRefreshState.endRefresh()
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -133,10 +116,9 @@ fun WeatherScreen(
             )
 
             // ─── Main Content ───────────────────────────────────────────────────
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .nestedScroll(pullToRefreshState.nestedScrollConnection)
+        PullToRefreshListScreen(
+            modifier = Modifier.fillMaxSize(),
+            onRefresh = { viewModel.refreshNow() }
         ) {
             when {
                 isLoading -> {
@@ -174,10 +156,6 @@ fun WeatherScreen(
                 }
             }
 
-            PullToRefreshContainer(
-                state = pullToRefreshState,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
         }
         } // end Column
         }

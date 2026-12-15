@@ -12,52 +12,28 @@ import androidx.compose.ui.input.pointer.positionChange
 
 // ─── Constants ──────────────────────────────────────────────────────────────────
 
-/** Node width in dp for hit testing (matches TimelineNode NODE_WIDTH). */
-private const val NODE_HIT_WIDTH_DP = 120f
-
-/** Node height in dp for hit testing (matches TimelineNode NODE_HEIGHT). */
-private const val NODE_HIT_HEIGHT_DP = 60f
-
-/** Extra padding around nodes for easier hit detection (forgiving touch targets). */
+/** Extra padding around nodes for easier hit detection (forgiving touch targets), in dp. */
 private const val HIT_TEST_PADDING_DP = 12f
 
 // ─── Hit Test Utility ───────────────────────────────────────────────────────────
 
 /**
- * Performs a hit test against all node positions to find which node (if any)
- * the given touch position overlaps with.
+ * Finds which node (if any) the given canvas position overlaps.
  *
- * @param touchPosition The current touch position in canvas coordinates.
- * @param nodePositions Map of chit ID → NodePosition for all visible nodes.
- * @param excludeNodeId Optional node ID to exclude from hit testing (e.g., the source node).
- * @param density The screen density for dp-to-px conversion.
- * @return The chit ID of the hit node, or null if no node was hit.
+ * @param touchPosition Position in canvas dp coordinates.
+ * @param nodeRects Map of chit ID → node rectangle in canvas dp coordinates.
+ * @param excludeNodeId Optional node ID to skip (e.g., the drag source).
+ * @return The chit ID of the hit node, or null if none was hit.
  */
 fun hitTestNode(
     touchPosition: Offset,
-    nodePositions: Map<String, NodePosition>,
-    excludeNodeId: String? = null,
-    density: Float
+    nodeRects: Map<String, Rect>,
+    excludeNodeId: String? = null
 ): String? {
-    val nodeWidth = NODE_HIT_WIDTH_DP * density
-    val nodeHeight = NODE_HIT_HEIGHT_DP * density
-    val padding = HIT_TEST_PADDING_DP * density
-
-    for ((nodeId, position) in nodePositions) {
+    for ((nodeId, rect) in nodeRects) {
         if (nodeId == excludeNodeId) continue
-
-        val nodeRect = Rect(
-            left = position.x - padding,
-            top = position.y - padding,
-            right = position.x + nodeWidth + padding,
-            bottom = position.y + nodeHeight + padding
-        )
-
-        if (nodeRect.contains(touchPosition)) {
-            return nodeId
-        }
+        if (rect.inflate(HIT_TEST_PADDING_DP).contains(touchPosition)) return nodeId
     }
-
     return null
 }
 

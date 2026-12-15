@@ -46,7 +46,8 @@ async function _fetchIndependentAlerts() {
     const resp = await fetch('/api/standalone-alerts');
     if (!resp.ok) throw new Error('Failed to fetch independent alerts');
     cwocNetSuccess();
-    _independentAlerts = await resp.json();
+    const pendingDeletes = window._cwocPendingAlertDeletes || {};
+    _independentAlerts = (await resp.json()).filter(a => !pendingDeletes[a.id]);
   } catch (e) {
     cwocNetFail();
     if (e.message && e.message.indexOf('NetworkError') === -1) {
@@ -63,15 +64,44 @@ async function _createIndependentAlert(alertData) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(alertData),
     });
-    if (!resp.ok) throw new Error('Failed to create independent alert');
+    if (!resp.ok) {
+      const body = await resp.text().catch(() => '');
+      throw new Error(`HTTP ${resp.status} ${body}`);
+    }
     const created = await resp.json();
+    // New alerts go to the very top: put the id first in the column's saved manual order
+    const type = alertData._type;
+    if (created && created.id && type) {
+      const order = _independentManualOrder(type);
+      if (order.length > 0 && typeof saveManualOrder === 'function') {
+        saveManualOrder(_saOrderKey(type), [created.id].concat(order.filter(x => String(x) !== String(created.id))));
+      }
+    }
     await _fetchIndependentAlerts();
     displayChits();
+    if (created && created.id) {
+      const card = _scrollIndependentCardIntoView(created.id);
+      // New alarm: go straight to choosing its time; new timer: to its duration
+      if (type === 'alarm' && card) cwocOpenAlarmTimePicker(card);
+      if (type === 'timer' && card) cwocFocusTimerDuration(card);
+    }
     syncSend('alerts_changed', {});
     return created;
   } catch (e) {
-    console.error('Error creating independent alert:', e);
+    console.error('[IndependentAlerts] Create failed', { type: alertData && alertData._type, error: e.message, stack: e.stack });
+    cwocToast('Could not create the alert.', 'error');
   }
+}
+
+/** Scroll the board (up, if needed) so a just-created card is visible. */
+function _scrollIndependentCardIntoView(id) {
+  const card = document.querySelector('.independent-alerts-board [data-alert-id="' + CSS.escape(String(id)) + '"]');
+  if (!card) {
+    console.error('[IndependentAlerts] New card not found to scroll to', { id: id });
+    return null;
+  }
+  card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  return card;
 }
 
 async function _updateIndependentAlert(id, alertData) {
@@ -81,39 +111,110 @@ async function _updateIndependentAlert(id, alertData) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(alertData),
     });
-    if (!resp.ok) throw new Error('Failed to update independent alert');
+    if (!resp.ok) {
+      const body = await resp.text().catch(() => '');
+      throw new Error(`HTTP ${resp.status} ${body}`);
+    }
     await _fetchIndependentAlerts();
-    displayChits();
+    _renderIndependentBoardWhenIdle();
     syncSend('alerts_changed', {});
   } catch (e) {
-    console.error('Error updating independent alert:', e);
+    console.error('[IndependentAlerts] Update failed', { id: id, error: e.message, stack: e.stack });
   }
 }
 
-async function _deleteIndependentAlert(id) {
-  // Clean up runtime state
-  const idx = _independentAlerts.findIndex(a => a.id === id);
-  if (idx !== -1) {
-    const a = _independentAlerts[idx];
-    if (a._type === 'timer' && _saTimerRuntime[id]) {
-      clearInterval(_saTimerRuntime[id].intervalId);
-      delete _saTimerRuntime[id];
-    }
-    if (a._type === 'stopwatch' && _saSwRuntime[id]) {
-      clearInterval(_saSwRuntime[id].intervalId);
-      delete _saSwRuntime[id];
-    }
+/**
+ * Re-render after a save, but never while the user is typing in one of the
+ * board's fields: re-rendering replaces the field, focus drops to the page,
+ * and the next keystrokes would fire dashboard hotkeys. Waits for focus to leave.
+ */
+function _renderIndependentBoardWhenIdle() {
+  const el = document.activeElement;
+  const tag = el ? (el.tagName || '').toLowerCase() : '';
+  const typing = el && (tag === 'textarea' || el.isContentEditable
+    || (tag === 'input' && !['checkbox', 'radio', 'button'].includes((el.type || '').toLowerCase())));
+  if (!typing || !el.closest('.sa-board, .sa-column, .cwoc-alarm-card, .sa-card')) {
+    displayChits();
+    return;
   }
+  if (el._cwocRenderDeferred) return;
+  el._cwocRenderDeferred = true;
+  el.addEventListener('blur', function() {
+    el._cwocRenderDeferred = false;
+    // Let focus settle first: if it moved into another board field, keep waiting
+    setTimeout(_renderIndependentBoardWhenIdle, 0);
+  }, { once: true });
+}
+
+// ── Delete with undo ─────────────────────────────────────────────────────────
+// Deleting hides the alert at once and shows the standard undo toast
+// (cwocUndoToast). The server delete runs when the toast expires — or right
+// away if the page is closed first (pagehide flush with keepalive). While a
+// delete is pending, refreshes and the shared alarm checker skip the alert.
+window._cwocPendingAlertDeletes = window._cwocPendingAlertDeletes || {};
+const _IA_KIND_LABELS = { alarm: 'alarm', timer: 'timer', stopwatch: 'stopwatch' };
+
+function _deleteIndependentAlert(id) {
+  const idx = _independentAlerts.findIndex(a => a.id === id);
+  if (idx === -1) {
+    console.error('[IndependentAlerts] Delete: alert not found', { id: id });
+    return;
+  }
+  const removed = _independentAlerts[idx];
+  // Pause a running timer/stopwatch so it can't fire while hidden (undo restores it paused)
+  const rt = removed._type === 'timer' ? _saTimerRuntime[id] : removed._type === 'stopwatch' ? _saSwRuntime[id] : null;
+  if (rt) { clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false; }
+  _independentAlerts.splice(idx, 1);
+  window._cwocPendingAlertDeletes[id] = true;
+  displayChits();
+
+  const data = removed.data || removed;
+  const name = removed.name || data.name || '';
+  const kind = _IA_KIND_LABELS[removed._type] || 'alert';
+  cwocUndoToast('Deleted ' + kind + (name ? ' \u201C' + _escHtml(name) + '\u201D' : ''), {
+    id: 'cwoc-undo-independent-alert',
+    onUndo: function() {
+      delete window._cwocPendingAlertDeletes[id];
+      _independentAlerts.splice(Math.min(idx, _independentAlerts.length), 0, removed);
+      displayChits();
+    },
+    onExpire: function() { _commitIndependentAlertDelete(id, false); }
+  });
+}
+
+/** Run the server delete for an alert whose undo window has passed. */
+async function _commitIndependentAlertDelete(id, keepalive) {
   try {
-    const resp = await fetch(`/api/standalone-alerts/${id}`, { method: 'DELETE' });
-    if (!resp.ok) throw new Error('Failed to delete independent alert');
+    const resp = await fetch(`/api/standalone-alerts/${id}`, { method: 'DELETE', keepalive: !!keepalive });
+    if (!resp.ok && resp.status !== 404) {
+      const body = await resp.text().catch(() => '');
+      throw new Error(`HTTP ${resp.status} ${body}`);
+    }
+    delete window._cwocPendingAlertDeletes[id];
+    delete _saTimerRuntime[id];
+    delete _saSwRuntime[id];
+    _saSaveTimerState(id, null);
+    if (keepalive) return; // page is closing
     await _fetchIndependentAlerts();
     displayChits();
     syncSend('alerts_changed', {});
   } catch (e) {
-    console.error('Error deleting independent alert:', e);
+    console.error('[IndependentAlerts] Delete failed', { id: id, error: e.message, stack: e.stack });
+    delete window._cwocPendingAlertDeletes[id];
+    if (!keepalive) {
+      cwocToast('Could not delete the alert — it was restored.', 'error');
+      await _fetchIndependentAlerts();
+      displayChits();
+    }
   }
 }
+
+// Closing or leaving the page during the undo window still deletes
+window.addEventListener('pagehide', function() {
+  Object.keys(window._cwocPendingAlertDeletes).forEach(function(id) {
+    _commitIndependentAlertDelete(id, true);
+  });
+});
 
 /**
  * Alarms tab: list all chits that have any alert (alarm, notification, timer, stopwatch).
@@ -253,9 +354,11 @@ function _displayIndependentAlertsBoard() {
       empty.textContent = `No independent ${typeInfo.label.toLowerCase()} yet.`;
       col.appendChild(empty);
     } else {
-      items.forEach(alert => {
+      items.forEach((alert, cardIdx) => {
         const data = alert.data || alert;
         var card = _buildIndependentCard(alert.id, typeInfo.key, data);
+        // Alternate shades so stacked cards don't blend together
+        if (cardIdx % 2 === 1) card.classList.add('sa-card-alt');
         card.draggable = dragEnabled;
         col.appendChild(card);
       });
@@ -402,12 +505,13 @@ function _independentTimeMode() {
 function _saOrderKey(type) { return 'sa_' + type; }
 
 /** Alarm time as minutes after midnight; missing/bad times sort last. */
+// Alarms with no time yet (new ones) sort first, so a new alarm is at the top
 function _saAlarmMinutes(alert) {
   var t = (alert.data || alert).time;
-  if (typeof t !== 'string' || t.indexOf(':') === -1) return Infinity;
+  if (typeof t !== 'string' || t.indexOf(':') === -1) return -Infinity;
   var parts = t.split(':');
   var h = parseInt(parts[0], 10), m = parseInt(parts[1], 10) || 0;
-  return isNaN(h) ? Infinity : h * 60 + m;
+  return isNaN(h) ? -Infinity : h * 60 + m;
 }
 
 function _saNameKey(alert) {
@@ -427,15 +531,21 @@ function _orderIndependentColumn(type, items) {
       return (secs(a) - secs(b)) || _saNameKey(a).localeCompare(_saNameKey(b));
     });
   }
+  // Manual: saved order; anything not in it yet (new alerts) goes first, newest first
   var order = _independentManualOrder(type);
-  if (order.length === 0) return items;
   var pos = {};
   order.forEach(function (id, i) { pos[String(id)] = i; });
   return items.slice().sort(function (a, b) {
-    var pa = pos[String(a.id)] !== undefined ? pos[String(a.id)] : Infinity;
-    var pb = pos[String(b.id)] !== undefined ? pos[String(b.id)] : Infinity;
+    var pa = pos[String(a.id)] !== undefined ? pos[String(a.id)] : -1;
+    var pb = pos[String(b.id)] !== undefined ? pos[String(b.id)] : -1;
+    if (pa === -1 && pb === -1) return _saCreatedKey(b).localeCompare(_saCreatedKey(a));
     return pa - pb;
   });
+}
+
+/** Creation time for newest-first ordering of alerts not yet in a manual order. */
+function _saCreatedKey(alert) {
+  return String(alert.created_datetime || (alert.data || {}).created_datetime || '');
 }
 
 /**
@@ -468,11 +578,9 @@ function _saveIndependentOrder(type, ids) {
 
 function _addIndependentAlert(type) {
   if (type === 'alarm') {
-    const now = new Date();
-    now.setMinutes(now.getMinutes() + 1);
-    const defaultTime = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-    const dayAbbrs = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-    _createIndependentAlert({ _type: 'alarm', name: '', time: defaultTime, days: [dayAbbrs[now.getDay()]], enabled: true });
+    // No time until the user sets one (an alarm with no time never rings).
+    // No repeat days (rings once) and Ephemeral on by default.
+    _createIndependentAlert({ _type: 'alarm', name: '', time: '', days: [], enabled: true, ephemeral: true });
   } else if (type === 'timer') {
     _createIndependentAlert({ _type: 'timer', name: '', totalSeconds: 0, loop: false });
   } else if (type === 'stopwatch') {
@@ -500,7 +608,7 @@ function _addIndependentAlert(type) {
 
 function _buildIndependentCard(id, type, data) {
   const card = document.createElement("div");
-  card.className = "sa-card";
+  card.className = "sa-card sa-card-" + type;
   card.dataset.alertId = id;
 
   if (type === 'alarm') _buildSaAlarmCard(card, id, data);
@@ -530,16 +638,15 @@ function _buildSaAlarmCard(card, id, data) {
 
   var alarmCard = cwocBuildAlarmCard({
     alarm: data,
+    // Save the name once editing finishes, not per keystroke (see nameCommitOnly)
+    nameCommitOnly: true,
     onNameChange: function(name) {
       data.name = name;
       _updateIndependentAlert(id, data);
     },
     onTimeChange: function(time24) {
       data.time = time24;
-      if (!data.days || data.days.length === 0) {
-        var allDays = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-        data.days = [allDays[new Date().getDay()]];
-      }
+      // Setting a time never adds a repeat day: no days = rings at the next occurrence
       _updateIndependentAlert(id, data);
     },
     onDaysChange: function(days) {
@@ -553,13 +660,17 @@ function _buildSaAlarmCard(card, id, data) {
         if (_snoozeRegistry[snoozeKey]) {
           delete _snoozeRegistry[snoozeKey];
           if (window._sharedSnoozeRegistry) delete window._sharedSnoozeRegistry[snoozeKey];
-          _sharedPersistDismiss(snoozeKey);
+          _sharedPersistDismiss(snoozeKey, { keepAlarm: true });
           syncSend('alert_dismissed', { snoozeKey: snoozeKey });
         }
       }
       _updateIndependentAlert(id, data);
     },
     onDelete: function() { _deleteIndependentAlert(id); },
+    onEphemeralChange: function(val) {
+      data.ephemeral = val;
+      _updateIndependentAlert(id, data);
+    },
     onSoundChange: function(soundId) {
       data.sound = soundId;
       _updateIndependentAlert(id, data);
@@ -594,15 +705,33 @@ function _saFmtTimer(s, tenths) {
   return str;
 }
 
+// ── Independent timer state that survives a page refresh ─────────────────────
+// Stored by the shared timer store (shared-alarms.js) under "ia:{id}".
+function _saSaveTimerState(id, state) {
+  cwocSaveTimerState('ia:' + id, state);
+}
+
+/** Put a saved state back into a fresh runtime (after a page load). */
+function _saRestoreTimerRuntime(id, rt) {
+  const saved = cwocRestoreTimerState('ia:' + id);
+  if (!saved) return;
+  rt.remaining = saved.remaining;
+  if (saved.running) {
+    rt.running = true;   // the card resumes the countdown from here
+    rt._endTs = saved.endTs;
+  }
+}
+
 function _buildSaTimerCard(card, id, data) {
   if (!_saTimerRuntime[id]) {
     _saTimerRuntime[id] = { remaining: data.totalSeconds || 0, intervalId: null, running: false };
+    _saRestoreTimerRuntime(id, _saTimerRuntime[id]);
   }
   const rt = _saTimerRuntime[id];
 
   // Name row (always visible)
   const nameRow = document.createElement("div");
-  nameRow.className = "sa-card-row";
+  nameRow.className = "sa-card-row cwoc-alert-top-row";
   const nameInput = document.createElement("input");
   nameInput.type = "text";
   nameInput.value = data.name || "";
@@ -620,11 +749,14 @@ function _buildSaTimerCard(card, id, data) {
   delBtn.className = "sa-btn sa-del-btn";
   delBtn.textContent = "❌";
   delBtn.onclick = () => _deleteIndependentAlert(id);
+  // This timer's own sound: 🔊 button in the name row, picker panel below it
+  const soundToggle = cwocBuildSoundToggle('timer', data.sound, (soundId) => { data.sound = soundId; _updateIndependentAlert(id, data); });
   nameRow.appendChild(nameInput);
   nameRow.appendChild(loopLbl);
+  nameRow.appendChild(soundToggle.button);
   nameRow.appendChild(delBtn);
   card.appendChild(nameRow);
-  card.appendChild(cwocBuildAlertSoundRow('timer', data.sound, (soundId) => { data.sound = soundId; _updateIndependentAlert(id, data); }));
+  card.appendChild(soundToggle.panel);
   nameInput.addEventListener("change", () => { data.name = nameInput.value; _updateIndependentAlert(id, data); });
 
   // Shared display area
@@ -684,6 +816,7 @@ function _buildSaTimerCard(card, id, data) {
     if (rt.running) {
       clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
       if (startStopBtn) startStopBtn.textContent = "▶ Start";
+      _saSaveTimerState(id, { remaining: rt.remaining });
     } else {
       _showInputMode();
     }
@@ -717,6 +850,7 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
+          _saSaveTimerState(id, null);
           _sharedPlayTimer(data.sound);
           barFill.style.width = '100%'; barFill.style.background = ''; barText.textContent = '✓ DONE';
           _showTimerDoneModal(data.name, function() { _sharedStopTimer(); });
@@ -745,6 +879,7 @@ function _buildSaTimerCard(card, id, data) {
     if (rt.running) {
       clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
       startStopBtn.textContent = "▶ Start";
+      _saSaveTimerState(id, { remaining: rt.remaining });
       syncSend('timer_paused', { alertId: id, remaining: rt.remaining });
       // Cancel server-side timer tracking
       fetch('/api/timer-state', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
@@ -755,6 +890,7 @@ function _buildSaTimerCard(card, id, data) {
       _updateBar(rt.remaining);
       var endTs = Date.now() + rt.remaining * 1000;
       rt._endTs = endTs;
+      _saSaveTimerState(id, { running: true, endTs: endTs });
       syncSend('timer_started', { alertId: id, totalSeconds: data.totalSeconds, endTs: endTs, name: data.name });
       // Register with server for Ntfy notification when timer expires
       fetch('/api/timer-state', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -776,6 +912,7 @@ function _buildSaTimerCard(card, id, data) {
           clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
           startStopBtn.textContent = "▶ Start";
           rt.remaining = 0;
+          _saSaveTimerState(id, null);
           _sharedPlayTimer(data.sound);
           barFill.style.width = '100%';
           barFill.style.background = '';
@@ -802,6 +939,7 @@ function _buildSaTimerCard(card, id, data) {
     rt.remaining = data.totalSeconds || 0;
     startStopBtn.textContent = "▶ Start";
     _showInputMode();
+    _saSaveTimerState(id, null);
     syncSend('timer_reset', { alertId: id });
     // Cancel server-side timer tracking
     fetch('/api/timer-state', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
@@ -830,7 +968,7 @@ function _buildSaStopwatchCard(card, id, data) {
 
   // Name row
   const row1 = document.createElement("div");
-  row1.className = "sa-card-row";
+  row1.className = "sa-card-row cwoc-alert-top-row";
 
   const nameInput = document.createElement("input");
   nameInput.type = "text";

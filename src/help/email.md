@@ -111,3 +111,7 @@ Badges are smart action buttons that appear on email cards when actionable conte
 ---
 
 **See also:** [Views](/frontend/html/help.html#views) · [Omni View](/frontend/html/help.html#omni-view) · [Badges Page](/frontend/html/help.html#badges) · [Contacts](/frontend/html/people.html) · [Keyboard Shortcuts](/frontend/html/help.html#hotkeys)
+
+## Android App Email Viewer
+
+In the Android app, received and sent emails show the full message at full width. The header (From, CC, BCC, Subject) is part of the same scroll as the message, so it scrolls out of view and leaves the room to the body. Empty fields such as CC are hidden. To is collapsed behind the arrow icon on the From line; tap it to show or hide the To line. Tapping a new-email notification, or an alert notification on an email chit, opens that email directly.

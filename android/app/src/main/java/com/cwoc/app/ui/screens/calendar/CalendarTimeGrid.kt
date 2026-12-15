@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cwoc.app.data.local.entity.ChitEntity
 import com.cwoc.app.ui.components.CwocChitCardStyle
+import com.cwoc.app.util.parseStoredDateTime
 import com.cwoc.app.ui.theme.BirthdayChipShape
 import com.cwoc.app.ui.theme.PointInTimeShape
 import java.time.LocalDate
@@ -947,14 +948,7 @@ private fun isDeclinedByUser(event: ChitEntity, currentUsername: String?): Boole
     } catch (_: Exception) { false }
 }
 
-private fun parseDateTime(dateStr: String?): LocalDateTime? {
-    if (dateStr.isNullOrBlank()) return null
-    return try {
-        val cleaned = dateStr.replace("Z", "")
-        if (cleaned.contains("T")) LocalDateTime.parse(cleaned, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-        else LocalDate.parse(cleaned, DateTimeFormatter.ISO_LOCAL_DATE).atStartOfDay()
-    } catch (_: Exception) { null }
-}
+private fun parseDateTime(dateStr: String?): LocalDateTime? = parseStoredDateTime(dateStr)
 
 private fun calculateOverlapLayout(
     timedEvents: List<Pair<ChitEntity, CalendarDateInfo>>,

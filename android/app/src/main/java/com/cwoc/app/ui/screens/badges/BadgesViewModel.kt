@@ -179,19 +179,22 @@ class BadgesViewModel @Inject constructor(
      * Pull-to-refresh: triggers email check, re-fetches badges, updates cache.
      */
     fun refresh() {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            _error.value = null
-            try {
-                // Step 1: Trigger email check to detect new badges
-                triggerEmailCheck()
-                // Step 2: Re-fetch badges from server
-                fetchBadgesFromServer()
-                // Step 3: Send any queued dismissals
-                sendQueuedDismissals()
-            } finally {
-                _isRefreshing.value = false
-            }
+        viewModelScope.launch { refreshNow() }
+    }
+
+    /** Suspending form of [refresh] so pull-to-refresh can wait for completion. */
+    suspend fun refreshNow() {
+        _isRefreshing.value = true
+        _error.value = null
+        try {
+            // Step 1: Trigger email check to detect new badges
+            triggerEmailCheck()
+            // Step 2: Re-fetch badges from server
+            fetchBadgesFromServer()
+            // Step 3: Send any queued dismissals
+            sendQueuedDismissals()
+        } finally {
+            _isRefreshing.value = false
         }
     }
 

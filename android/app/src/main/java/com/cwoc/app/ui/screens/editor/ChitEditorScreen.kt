@@ -133,6 +133,7 @@ import com.cwoc.app.data.mapper.ChitFormState
 import com.cwoc.app.data.repository.ChitRepository
 import com.cwoc.app.domain.tags.TagNode
 import com.cwoc.app.ui.components.CalculatorSheet
+import com.cwoc.app.ui.components.PullToRefreshListScreen
 import com.cwoc.app.ui.components.ContactAvatar
 import com.cwoc.app.ui.components.CwocZoneButton
 import com.cwoc.app.ui.components.MarkdownRenderer
@@ -172,6 +173,12 @@ fun ChitEditorScreen(
     val isLoading by viewModel.isLoading.collectAsState()
     val isSaved by viewModel.isSaved.collectAsState()
     val editorSettings by viewModel.editorSettings.collectAsState()
+    val pendingAttachmentRemoval by viewModel.pendingAttachmentRemoval.collectAsState()
+    val attachmentDeleteFailed by viewModel.attachmentDeleteFailed.collectAsState()
+    // Leaving the editor mid-countdown still deletes on the server (the removal was confirmed)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { viewModel.commitAttachmentRemoval() }
+    }
     val showUnsavedDialog by viewModel.showUnsavedDialog.collectAsState()
     val tagTree by viewModel.tagTree.collectAsState()
     val recentTags by viewModel.recentTags.collectAsState()
@@ -194,6 +201,12 @@ fun ChitEditorScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    LaunchedEffect(attachmentDeleteFailed) {
+        attachmentDeleteFailed?.let { name ->
+            android.widget.Toast.makeText(context, "Failed to delete attachment \"$name\"", android.widget.Toast.LENGTH_LONG).show()
+            viewModel.clearAttachmentDeleteFailed()
+        }
+    }
     val focusManager = LocalFocusManager.current
 
     LaunchedEffect(formState.id, isLoading) {
@@ -277,9 +290,10 @@ fun ChitEditorScreen(
     }
 
     // ─── Auto-Navigate to Email Zone for Existing Email Chits ─────────────
-    // When opened from a notification with sourceTab=Email, jump directly to the email section
+    // When opened from a notification (email notification or an alert on an email chit),
+    // jump directly to the email section
     LaunchedEffect(sourceTab, formState.isNew, formState.emailStatus) {
-        if (sourceTab == "Email" && !formState.isNew && formState.emailStatus != null) {
+        if ((sourceTab == "Email" || sourceTab == "Notification") && !formState.isNew && formState.emailStatus != null) {
             // Small delay to ensure updateVisibleZones has run first
             delay(100)
             zoneState.navigateToZoneId("emailSection")
@@ -481,7 +495,16 @@ fun ChitEditorScreen(
 
                 // Zone content — single zone at a time, scrollable
                 // Apply chit color as background (matching web: mainEditor.style.backgroundColor = hex)
-                Box(
+                PullToRefreshListScreen(
+                    onRefresh = {
+                        if (!viewModel.reloadAfterRefresh()) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Unsaved edits kept. Save to see other server changes.",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -574,7 +597,7 @@ fun ChitEditorScreen(
                                 onReply = { },
                                 onForward = { },
                                 onArchive = { },
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
                             )
                         }
                     } else {
@@ -1086,6 +1109,9 @@ fun ChitEditorScreen(
                                     },
                                     onRollbackAttachments = { callback ->
                                         if (callback != null) viewModel.registerOnDiscardCallback(callback)
+                                    },
+                                    onRemoveWithUndo = { id, name, serverDelete ->
+                                        viewModel.removeAttachmentWithUndo(id, name, serverDelete)
                                     }
                                 )
                             }
@@ -1127,6 +1153,17 @@ fun ChitEditorScreen(
             }
         }
 
+        // Attachment removal Undo countdown (matches web cwocUndoToast in _deleteAttachment)
+        pendingAttachmentRemoval?.let { pending ->
+            androidx.compose.runtime.key(pending.key) {
+                com.cwoc.app.ui.components.UndoToast(
+                    message = "Attachment \"${pending.filename}\" removed",
+                    onUndo = { viewModel.undoAttachmentRemoval() },
+                    onExpire = { viewModel.commitAttachmentRemoval() },
+                    durationMs = 5000L
+                )
+            }
+        }
         // Zone List Panel (right sidebar overlay)
         com.cwoc.app.ui.screens.editor.zones.ZoneListPanel(
             visible = zoneState.showZoneList,

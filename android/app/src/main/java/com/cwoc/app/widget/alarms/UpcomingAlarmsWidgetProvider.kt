@@ -13,11 +13,8 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
+import com.cwoc.app.widget.refresh.WidgetLog
 import com.cwoc.app.widget.refresh.WidgetUtils
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 /**
  * Upcoming Alarms widget — displays the next 3 alarms with countdown timers.
@@ -38,7 +35,6 @@ class UpcomingAlarmsWidgetProvider : AppWidgetProvider() {
         private const val ONE_HOUR_MS = 3_600_000L
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
@@ -59,20 +55,23 @@ class UpcomingAlarmsWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "UpcomingAlarms", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "UpcomingAlarms", "onUpdate") {
             // Auth guard: check if user is logged in
             if (!WidgetDataProvider.isLoggedIn(context)) {
+                WidgetLog.log(context, "UpcomingAlarms", "not logged in → auth guard")
                 appWidgetIds.forEach { widgetId ->
                     val views = RemoteViews(context.packageName, R.layout.widget_upcoming_alarms)
                     showAuthGuard(views)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
                 cancelAlarmRefresh(context)
-                return@launch
+                return@runAsync
             }
 
             // Fetch upcoming alarms (max 3)
             val alarms = WidgetDataProvider.getUpcomingAlarms(context, 3)
+            WidgetLog.log(context, "UpcomingAlarms", "fetched ${alarms.size} alarms: ${alarms.map { it.chitId + "@" + it.triggerTime }}")
 
             appWidgetIds.forEach { widgetId ->
                 val views = RemoteViews(context.packageName, R.layout.widget_upcoming_alarms)
@@ -84,10 +83,16 @@ class UpcomingAlarmsWidgetProvider : AppWidgetProvider() {
                 }
 
                 appWidgetManager.updateAppWidget(widgetId, views)
+                WidgetLog.log(context, "UpcomingAlarms", "updateAppWidget($widgetId) sent")
             }
 
             // Schedule next refresh based on nearest alarm proximity
-            scheduleAlarmRefresh(context, alarms)
+            try {
+                scheduleAlarmRefresh(context, alarms)
+            } catch (e: Exception) {
+                // e.g. SecurityException if exact-alarm permission is revoked — must not kill the update
+                WidgetLog.error(context, "UpcomingAlarms", "scheduleAlarmRefresh", e)
+            }
         }
     }
 

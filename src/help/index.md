@@ -51,4 +51,5 @@ Welcome to the C.W.'s Omni Chits documentation. Use the index below to navigate 
 - [Cron Triggers & Habit Rules](/frontend/html/help.html#cron-triggers) — Scheduled rules, cron syntax, weather conditions
 - [Mobile Sync](/frontend/html/help.html#mobile-sync) — Device sync, conflict resolution, device management
 - [Install as App](/frontend/html/help.html#install-app) — PWA installation on all platforms
+- [Android Widgets](/frontend/html/help.html#android-widgets) — Home screen widgets in the Android app
 - [About & Support](/frontend/html/help.html#about) — App info, creator, Buy Me a Coffee

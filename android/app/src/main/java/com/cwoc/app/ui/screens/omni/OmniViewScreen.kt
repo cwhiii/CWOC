@@ -129,7 +129,7 @@ fun OmniViewScreen(
     val weatherData by viewModel.weatherData.collectAsState()
     val rawEmailChits by viewModel.emailChits.collectAsState()
     val rawPinnedAll by viewModel.pinnedAll.collectAsState()
-    val emailExpanded by viewModel.emailExpanded.collectAsState()
+    val emailPage by viewModel.emailPage.collectAsState()
     val emailPageSize by viewModel.emailPageSize.collectAsState()
     val hasEmailConfigured by viewModel.hasEmailConfigured.collectAsState()
     val hstMode by viewModel.hstMode.collectAsState()
@@ -227,8 +227,12 @@ fun OmniViewScreen(
                             if (isEmpty) {
                                 item(key = "email_empty") { OmniEmptySection("email") }
                             } else {
-                                val displayedEmails = if (emailExpanded) emailChits
-                                    else emailChits.take(emailPageSize)
+                                val pageSize = emailPageSize.coerceAtLeast(1)
+                                val lastPage = (emailChits.size - 1) / pageSize
+                                val currentPage = emailPage.coerceIn(0, lastPage)
+                                val startIdx = currentPage * pageSize
+                                val endIdx = minOf(startIdx + pageSize, emailChits.size)
+                                val displayedEmails = emailChits.subList(startIdx, endIdx)
                                 items(displayedEmails, key = { "email_${it.id}" }) { chit ->
                                     OmniEmailCard(
                                         chit = chit,
@@ -236,14 +240,15 @@ fun OmniViewScreen(
                                         onClick = { onNavigateToEditor(chit.id) }
                                     )
                                 }
-                                if (emailChits.size > emailPageSize) {
-                                    item(key = "email_toggle") {
-                                        OmniEmailPagination(
-                                            expanded = emailExpanded,
-                                            totalCount = emailChits.size,
-                                            onToggle = { viewModel.toggleEmailExpanded() }
-                                        )
-                                    }
+                                item(key = "email_toggle") {
+                                    OmniEmailPagination(
+                                        hasPrev = currentPage > 0,
+                                        hasNext = endIdx < emailChits.size,
+                                        pageSize = pageSize,
+                                        rangeText = "${startIdx + 1}–$endIdx of ${emailChits.size} unread",
+                                        onPrev = { viewModel.emailPreviousPage() },
+                                        onNext = { viewModel.emailNextPage() }
+                                    )
                                 }
                             }
                             item(key = "email_spacer") { Spacer(modifier = Modifier.height(8.dp)) }
@@ -888,40 +893,53 @@ private fun OmniEmailCard(
 }
 
 // ─── Email Pagination ───────────────────────────────────────────────────────────
-
 @Composable
 private fun OmniEmailPagination(
-    expanded: Boolean,
-    totalCount: Int,
-    onToggle: () -> Unit
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    pageSize: Int,
+    rangeText: String,
+    onPrev: () -> Unit,
+    onNext: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(OmniColors.LightCream, OmniColors.Parchment)
-                    )
-                )
-                .clickable(onClick = onToggle)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = if (expanded) "Show Less" else "Show More ($totalCount)",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = OmniColors.DarkBrown
-            )
+        if (hasPrev || hasNext) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasPrev) OmniEmailPageButton("← Previous $pageSize", onPrev)
+                if (hasNext) OmniEmailPageButton("Next $pageSize →", onNext)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
         }
+        Text(text = rangeText, fontSize = 13.sp, color = OmniColors.DarkBrown)
     }
 }
 
+@Composable
+private fun OmniEmailPageButton(label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(OmniColors.LightCream, OmniColors.Parchment)
+                )
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = OmniColors.DarkBrown
+        )
+    }
+}
 // ─── Pinned All Card ────────────────────────────────────────────────────────────
 
 @Composable

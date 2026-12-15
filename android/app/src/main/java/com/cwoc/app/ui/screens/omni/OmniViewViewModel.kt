@@ -11,6 +11,9 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -123,17 +126,22 @@ class OmniViewViewModel @Inject constructor(
     private val _weatherData = MutableStateFlow<OmniWeatherData?>(null)
     val weatherData: StateFlow<OmniWeatherData?> = _weatherData.asStateFlow()
 
-    private val _emailChits = MutableStateFlow<List<ChitEntity>>(emptyList())
-    val emailChits: StateFlow<List<ChitEntity>> = _emailChits.asStateFlow()
+    // All email chits from deduplication (unfiltered). Filtered to inbox
+    // and sorted newest-first in [emailChits].
+    private val _rawEmailChits = MutableStateFlow<List<ChitEntity>>(emptyList())
+    val emailChits: StateFlow<List<ChitEntity>> = _rawEmailChits
+        .map { raw -> filterOmniEmails(raw) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _pinnedAll = MutableStateFlow<List<ChitEntity>>(emptyList())
     val pinnedAll: StateFlow<List<ChitEntity>> = _pinnedAll.asStateFlow()
 
-    private val _emailPageSize = MutableStateFlow(5)
+    private val _emailPageSize = MutableStateFlow(3)
     val emailPageSize: StateFlow<Int> = _emailPageSize.asStateFlow()
 
-    private val _emailExpanded = MutableStateFlow(false)
-    val emailExpanded: StateFlow<Boolean> = _emailExpanded.asStateFlow()
+    // Zero-based page index for email pagination (web: _omniEmailPage)
+    private val _emailPage = MutableStateFlow(0)
+    val emailPage: StateFlow<Int> = _emailPage.asStateFlow()
 
     private val _hasEmailConfigured = MutableStateFlow(false)
     val hasEmailConfigured: StateFlow<Boolean> = _hasEmailConfigured.asStateFlow()
@@ -160,8 +168,40 @@ class OmniViewViewModel @Inject constructor(
 
     // ─── Public actions ─────────────────────────────────────────────────────
 
-    fun toggleEmailExpanded() {
-        _emailExpanded.value = !_emailExpanded.value
+    fun emailNextPage() {
+        _emailPage.value = _emailPage.value + 1
+    }
+
+    fun emailPreviousPage() {
+        _emailPage.value = (_emailPage.value - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * Unread received (inbox) emails sorted by email date descending, so the Omni view always
+     * shows the newest unread emails from any inbox regardless of bundle.
+     */
+    private fun filterOmniEmails(raw: List<ChitEntity>): List<ChitEntity> {
+        return raw.filter { it.emailRead != true && (it.emailFolder.isNullOrBlank() || it.emailFolder == "inbox") }
+            .sortedByDescending { emailSortInstant(it.emailDate ?: it.createdDatetime) }
+    }
+
+    private fun emailSortInstant(value: String?): Long {
+        if (value.isNullOrBlank()) return 0L
+        return try {
+            java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            try {
+                LocalDateTime.parse(value.substringBefore('Z').substringBefore('+'))
+                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            } catch (_: Exception) {
+                try {
+                    LocalDate.parse(value.take(10)).atStartOfDay(ZoneId.systemDefault())
+                        .toInstant().toEpochMilli()
+                } catch (_: Exception) {
+                    0L
+                }
+            }
+        }
     }
 
     fun cycleHstMode() {
@@ -377,7 +417,7 @@ class OmniViewViewModel @Inject constructor(
                 )
 
                 _reminders.value = deduped.reminders
-                _emailChits.value = deduped.email
+                _rawEmailChits.value = deduped.email
                 _chronoAnchored.value = deduped.chrono
                 _onDeck.value = deduped.onDeck
                 _soon.value = deduped.soon

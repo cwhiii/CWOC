@@ -250,6 +250,19 @@ function editTag(event, tagId) {
   // Resolve Tag_ID to name for the modal (modal opens by name)
   var tagName = resolveTagId(tagId);
   cwocTagModal.open(tagName, {
+    tagId: tagId,
+    onMerge: function(sourceId, targetId) {
+      // Server already moved saved chits; mirror it in this chit's unsaved selection.
+      var sel = window._currentTagSelection || [];
+      var idx = sel.indexOf(sourceId);
+      if (idx !== -1) {
+        sel.splice(idx, 1);
+        if (sel.indexOf(targetId) === -1) sel.push(targetId);
+      }
+      _invalidateSettingsCache();
+      _loadTags().then(function(tags) { _renderTags(tags, window._currentTagSelection); });
+      setSaveButtonUnsaved();
+    },
     onSave: function(tagData, oldName) {
       // Tag was renamed — the ID stays the same, no selection update needed.
       // Just refresh the display.

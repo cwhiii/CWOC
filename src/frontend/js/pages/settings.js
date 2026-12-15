@@ -2063,7 +2063,7 @@ async function saveColors(colors) {
   try {
     const colorsToSave = colors
       .filter((color) => color && typeof color.hex === "string")
-      .map((color) => color.hex);
+      .map((color) => ({ hex: color.hex, name: color.name || colorMap[color.hex] || "Custom" }));
 
     const settingsToSave = {
       user_id: (typeof getCurrentUser === 'function' && getCurrentUser()) ? getCurrentUser().user_id : 'default_user',
@@ -2103,28 +2103,60 @@ async function addColor(newColor) {
   }
 }
 
-async function deleteColor(hex, name) {
-  if (!(await cwocConfirm('Delete color (' + name + ' - ' + hex + ')?', { title: 'Delete Color', confirmLabel: '🗑️ Delete', danger: true }))) return;
+/** Normalize a stored custom color (legacy hex string or {hex, name}) to {hex, name}. */
+function _normalizeCustomColor(c) {
+  if (typeof c === "string") return { hex: c, name: colorMap[c] || "Custom" };
+  return { hex: c.hex, name: c.name || colorMap[c.hex] || "Custom" };
+}
+/** Delete a custom color: hide it now, show an Undo countdown, and save when it expires. */
+function deleteColor(hex, name) {
+  var colorList = document.getElementById("color-list");
+  var item = colorList ? Array.from(colorList.querySelectorAll(".color-item")).find(function(el) {
+    return el.dataset.color === hex && el.dataset.name === name;
+  }) : null;
+  var nextSibling = item ? item.nextSibling : null;
+  if (item) item.remove();
+  cwocUndoToast('Deleted color ' + _escHtml(name) + ' (' + _escHtml(hex) + ')', {
+    id: 'cwoc-undo-toast-color-' + hex.replace(/[^0-9a-zA-Z]/g, ''),
+    onUndo: function() {
+      console.log('[Colors] deleteColor undone: hex=' + hex + ' name=' + name);
+      if (item && colorList) colorList.insertBefore(item, nextSibling && nextSibling.parentNode === colorList ? nextSibling : null);
+    },
+    onExpire: function() { _persistColorDelete(hex, name); },
+  });
+}
+async function _persistColorDelete(hex, name) {
   try {
     _invalidateSettingsCache();
     const settings = await getCachedSettings();
-    settings.custom_colors = (settings.custom_colors || []).filter(
-      (color) => !(color.hex === hex && color.name === name),
+    const before = (settings.custom_colors || []).map(_normalizeCustomColor);
+    // Stored colors may be plain hex strings (older saves) or {hex, name} objects
+    const remaining = before.filter(
+      (color) => !(color.hex && color.hex.toLowerCase() === hex.toLowerCase() && color.name === name),
     );
+    console.log('[Colors] deleteColor hex=' + hex + ' name=' + name + ' before=' + before.length + ' after=' + remaining.length);
+    if (remaining.length === before.length) {
+      console.error('[Colors] deleteColor: no stored color matched hex=' + hex + ' name=' + name, JSON.stringify(settings.custom_colors));
+    }
+    // Partial save: send only custom_colors so other settings are untouched
     const saveResponse = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings),
+      body: JSON.stringify({ custom_colors: remaining }),
     });
-    if (!saveResponse.ok) throw new Error("Failed to save settings");
+    if (!saveResponse.ok) {
+      const errBody = await saveResponse.text();
+      console.error('[Colors] deleteColor save failed: status=' + saveResponse.status + ' body=' + errBody);
+      throw new Error("Failed to save settings");
+    }
     _invalidateSettingsCache();
-    await loadColors();
     setSaveButtonUnsaved();
   } catch (e) {
+    console.error('[Colors] deleteColor failed: hex=' + hex + ' name=' + name + ' ' + e.message, e.stack);
     cwocToast("Failed to delete color", "error");
+    await loadColors(); // Put the swatch back since the delete did not persist
   }
 }
-
 function renderColors(colors) {
   var defaultColorList = document.getElementById("default-color-list");
   if (defaultColorList) {
@@ -2369,6 +2401,7 @@ function openTagModal(tag) {
       tagId: tagId || null,
       onSave: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
       onDelete: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
+      onMerge: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
     });
   }
 }
@@ -2401,6 +2434,7 @@ async function _renderSettingsTagTree() {
       tagId: nodeId || null,
       onSave: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
       onDelete: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
+      onMerge: function() { _renderSettingsTagTree(); setSaveButtonUnsaved(); },
     });
   }, { hideCheckboxes: true });
 

@@ -41,8 +41,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.cwoc.app.ui.components.PullToRefreshListScreen
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -960,30 +959,10 @@ private fun CwocApp(
                         }
                     }
                 ) { innerPadding ->
-                    // Pull-to-refresh wrapping the entire content area (tab row + views)
-                    val pullToRefreshState = rememberPullToRefreshState()
-                    if (pullToRefreshState.isRefreshing) {
-                        LaunchedEffect(true) {
-                            try {
-                                // Push dirty records first (best-effort, don't block pull)
-                                try {
-                                    syncPushEngine.pushAll()
-                                } catch (e: Exception) {
-                                    android.util.Log.e("CWOC_PTR", "pushAll failed: ${e.message}", e)
-                                }
-                                val metadata = syncMetadataDao.getMetadata()
-                                val since = metadata?.highWaterMark ?: 0
-                                syncEngine.performSync(since)
-                            } finally {
-                                pullToRefreshState.endRefresh()
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .padding(innerPadding)
-                            .nestedScroll(pullToRefreshState.nestedScrollConnection)
+                    // Pull-to-refresh wrapping the entire content area (tab row + views).
+                    // Shared wrapper: push dirty records, then pull all server changes.
+                    PullToRefreshListScreen(
+                        modifier = Modifier.padding(innerPadding)
                     ) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         // Fallback banner (shown when operating on fallback URL)
@@ -1035,11 +1014,7 @@ private fun CwocApp(
                         }
                     }
 
-                    PullToRefreshContainer(
-                        state = pullToRefreshState,
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    )
-                    } // Box (pull-to-refresh)
+                    } // PullToRefreshListScreen
                 }
                 } // ParchmentBackground
             }
@@ -1208,7 +1183,8 @@ private fun CwocApp(
                         val data = mapOf<String, Any?>(
                             "time" to alarmData.time,
                             "days" to alarmData.days,
-                            "enabled" to true
+                            "enabled" to true,
+                            "ephemeral" to alarmData.ephemeral
                         ).let { base ->
                             if (alarmData.sound.isNullOrBlank()) base else base + ("sound" to alarmData.sound)
                         }

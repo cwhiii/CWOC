@@ -92,6 +92,7 @@ function _startGlobalAlertSystem() {
       rt.remaining = remainMs / 1000;
       rt.running = true;
       rt._endTs = msg.endTs;
+      if (typeof _saSaveTimerState === 'function') _saSaveTimerState(msg.alertId, { running: true, endTs: msg.endTs });
       if (currentTab === 'Alarms' && _alarmsViewMode === 'independent') {
         displayChits();
       }
@@ -104,6 +105,7 @@ function _startGlobalAlertSystem() {
       if (!rt) return;
       clearInterval(rt.intervalId); rt.intervalId = null; rt.running = false;
       if (msg.remaining !== undefined) rt.remaining = msg.remaining;
+      if (typeof _saSaveTimerState === 'function') _saSaveTimerState(msg.alertId, { remaining: rt.remaining });
       if (currentTab === 'Alarms' && _alarmsViewMode === 'independent') {
         displayChits();
       }
@@ -119,6 +121,7 @@ function _startGlobalAlertSystem() {
         var alertData = alert ? (alert.data || alert) : {};
         rt.remaining = alertData.totalSeconds || 0;
       }
+      if (typeof _saSaveTimerState === 'function') _saSaveTimerState(msg.alertId, null);
       if (currentTab === 'Alarms' && _alarmsViewMode === 'independent') {
         displayChits();
       }

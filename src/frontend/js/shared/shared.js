@@ -2142,8 +2142,183 @@ function applyNotesLayout(container) {
     container.appendChild(spacer);
   }
   spacer.style.height = maxHeight + 'px';
+  // Card heights may have changed — refresh the scroll fade/arrow hints
+  if (container._cwocScrollHints) container._cwocScrollHints();
 }
 
+
+// ── Notes/Checklists/Notebook: Wheel Scroll Routing ─────────────────────────
+// Plain wheel always scrolls the page (the masonry container). Shift+wheel
+// scrolls the innermost scrollable element under the mouse (note text,
+// checklist, or the card itself) instead.
+
+/** Find the innermost vertically scrollable element between target and container. */
+function _findScrollableUnderMouse(target, container) {
+  var el = target;
+  while (el && el !== container) {
+    if (el.nodeType === 1 && el.scrollHeight > el.clientHeight + 1) {
+      var overflowY = getComputedStyle(el).overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll') return el;
+    }
+    el = el.parentElement;
+  }
+  return null;
+}
+
+/** Convert a wheel event's delta to pixels (handles line/page delta modes). */
+function _wheelDeltaPixels(e, delta, element) {
+  if (e.deltaMode === 1) return delta * 16;
+  if (e.deltaMode === 2) return delta * element.clientHeight;
+  return delta;
+}
+
+/**
+ * Wire wheel routing onto a notes-style container. Safe to call once per
+ * freshly built container (the container is recreated on every render).
+ */
+function enableNotesWheelRouting(container) {
+  if (!container || container._cwocWheelRouting) return;
+  container._cwocWheelRouting = true;
+  container.addEventListener('wheel', function(e) {
+    if (e.ctrlKey || e.metaKey) return; // leave browser zoom alone
+    if (e.shiftKey) {
+      // Browsers often report Shift+wheel as horizontal (deltaX)
+      var rawDelta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
+      var scroller = _findScrollableUnderMouse(e.target, container);
+      e.preventDefault();
+      if (!scroller) return; // nothing under the mouse scrolls
+      scroller.scrollTop += _wheelDeltaPixels(e, rawDelta, scroller);
+      return;
+    }
+    e.preventDefault();
+    container.scrollTop += _wheelDeltaPixels(e, e.deltaY, container);
+  }, { passive: false });
+  enableScrollHints(container);
+}
+
+// Inner elements of a card that can scroll (capped at viewport height)
+const _SCROLL_HINT_SELECTOR = '.note-content, ul[data-chit-id]';
+
+/** Get (or create) the ▲/▼ hint element for a scroller, parented to its card. */
+function _getScrollHint(scroller, position) {
+  var key = '_cwocHint' + position;
+  if (scroller[key]) return scroller[key];
+  var card = scroller.closest('.chit-card');
+  if (!card) return null;
+  var hint = document.createElement('div');
+  hint.className = 'cwoc-scroll-hint cwoc-scroll-hint-' + position;
+  hint.textContent = position === 'top' ? '\u25B2' : '\u25BC';
+  hint.setAttribute('aria-hidden', 'true');
+  card.appendChild(hint);
+  _wireScrollHintPress(hint, scroller, position === 'top' ? -1 : 1);
+  scroller[key] = hint;
+  return hint;
+}
+
+/**
+ * Click = scroll one step; press and hold = keep scrolling; Ctrl/Cmd+click = jump to the end. Pointer events
+ * cover mouse and touch. The card's own drag/click/edit handlers must not see
+ * presses on the hint, so those events are stopped here.
+ */
+function _wireScrollHintPress(hint, scroller, direction) {
+  var holdDelayMs = 350;
+  var clickStepPx = 60;
+  var holdStepPx = 8;
+  var delayTimer = null;
+  var frameId = null;
+  function stop() {
+    clearTimeout(delayTimer);
+    delayTimer = null;
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = null;
+  }
+  function holdLoop() {
+    var before = scroller.scrollTop;
+    scroller.scrollTop += direction * holdStepPx;
+    // Stop at the end of the content (the hint hides itself via the scroll listener)
+    if (scroller.scrollTop === before) { stop(); return; }
+    frameId = requestAnimationFrame(holdLoop);
+  }
+  hint.addEventListener('pointerdown', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    stop();
+    // Ctrl/Cmd+click jumps straight to the start or end of the content
+    if (e.ctrlKey || e.metaKey) {
+      scroller.scrollTop = direction < 0 ? 0 : scroller.scrollHeight;
+      return;
+    }
+    scroller.scrollTop += direction * clickStepPx;
+    delayTimer = setTimeout(function() { frameId = requestAnimationFrame(holdLoop); }, holdDelayMs);
+    try { hint.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional */ }
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(type) {
+    hint.addEventListener(type, stop);
+  });
+  ['mousedown', 'touchstart', 'click', 'dblclick', 'contextmenu'].forEach(function(type) {
+    hint.addEventListener(type, function(e) {
+      e.stopPropagation();
+      if (type === 'contextmenu') e.preventDefault();
+    });
+  });
+}
+
+/** Fade the edges and show arrows on one scroller depending on its scroll position. */
+function _updateScrollHint(scroller) {
+  var maxScroll = scroller.scrollHeight - scroller.clientHeight;
+  var canScroll = maxScroll > 2;
+  var moreAbove = canScroll && scroller.scrollTop > 2;
+  var moreBelow = canScroll && scroller.scrollTop < maxScroll - 2;
+  scroller.classList.toggle('cwoc-scroll-more-above', moreAbove);
+  scroller.classList.toggle('cwoc-scroll-more-below', moreBelow);
+  if (!canScroll && !scroller._cwocHinttop && !scroller._cwocHintbottom) return;
+  [['top', moreAbove], ['bottom', moreBelow]].forEach(function(pair) {
+    var hint = _getScrollHint(scroller, pair[0]);
+    if (!hint) return;
+    hint.classList.toggle('is-visible', pair[1]);
+    if (!pair[1]) return;
+    // The card is the positioned ancestor, so offsets are relative to it
+    var hintHeight = hint.offsetHeight || 24;
+    hint.style.left = scroller.offsetLeft + 'px';
+    hint.style.width = scroller.offsetWidth + 'px';
+    hint.style.top = (pair[0] === 'top'
+      ? scroller.offsetTop
+      : scroller.offsetTop + scroller.offsetHeight - hintHeight) + 'px';
+  });
+}
+
+/**
+ * Show which cards scroll: edges fade and a small arrow appears where more
+ * content is hidden. Refreshes on scroll, layout, resize, checkbox changes,
+ * image loads and content edits.
+ */
+function enableScrollHints(container) {
+  if (!container || container._cwocScrollHints) return;
+  var pending = false;
+  function refreshAll() {
+    pending = false;
+    container.querySelectorAll(_SCROLL_HINT_SELECTOR).forEach(_updateScrollHint);
+  }
+  function scheduleRefresh() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(refreshAll);
+  }
+  container._cwocScrollHints = scheduleRefresh;
+  // scroll does not bubble, so listen in the capture phase
+  container.addEventListener('scroll', function(e) {
+    if (e.target !== container && e.target.matches && e.target.matches(_SCROLL_HINT_SELECTOR)) {
+      _updateScrollHint(e.target);
+    }
+  }, true);
+  container.addEventListener('load', scheduleRefresh, true);
+  container.addEventListener('change', scheduleRefresh);
+  container.addEventListener('input', scheduleRefresh);
+  window.addEventListener('resize', function() {
+    if (container.isConnected) scheduleRefresh();
+  });
+  scheduleRefresh();
+}
 
 // ── Notes View: Column-Aware Drag-to-Reorder ────────────────────────────────
 
@@ -3767,22 +3942,6 @@ function initMobileViewsButton() {
   panel.className = 'mobile-views-panel';
   panel.innerHTML = '<h3>Views</h3>';
 
-  // Build options from the existing tabs
-  var tabs = document.querySelectorAll('.tabs .tab');
-  tabs.forEach(function (tab) {
-    var opt = document.createElement('div');
-    opt.className = 'mobile-view-option';
-    if (tab.classList.contains('active')) opt.classList.add('active');
-    opt.innerHTML = tab.innerHTML;
-    opt.addEventListener('click', function () {
-      _closeViewsPanel();
-      tab.click();
-      panel.querySelectorAll('.mobile-view-option').forEach(function (o) { o.classList.remove('active'); });
-      opt.classList.add('active');
-    });
-    panel.appendChild(opt);
-  });
-
   var closeBtn = document.createElement('button');
   closeBtn.className = 'mobile-views-close';
   closeBtn.innerHTML = '<span style="font-size:2.2em;font-weight:900;line-height:0;vertical-align:middle;position:relative;top:-0.25em;">⇤</span> Hide Sidebar';
@@ -3792,14 +3951,9 @@ function initMobileViewsButton() {
   document.body.appendChild(panel);
 
   function _openViewsPanel() {
-    // Refresh active state
-    var currentTabs = document.querySelectorAll('.tabs .tab');
-    var opts = panel.querySelectorAll('.mobile-view-option');
-    currentTabs.forEach(function (t, i) {
-      if (opts[i]) {
-        opts[i].classList.toggle('active', t.classList.contains('active'));
-      }
-    });
+    // Rebuild on every open so order/visibility (loaded async from settings) and
+    // the active highlight are always current.
+    _buildMobileViewOptions(panel, _closeViewsPanel);
     backdrop.classList.add('active');
     panel.classList.add('active');
   }
@@ -3845,6 +3999,75 @@ function initMobileViewsButton() {
       _closeViewsPanel();
     }
   }, { passive: true });
+}
+
+/** Default view order when no view_order setting exists (same as the Settings page default). */
+var _MOBILE_DEFAULT_VIEW_ORDER = ['Calendar', 'Checklists', 'Tasks', 'Projects', 'Notes', 'Email', 'Indicators', 'Alarms'];
+
+/**
+ * Ordered view names for the mobile Views panel (excluding the split Omni/Search top row).
+ * Which views show and their order come entirely from the view_order setting (stored in
+ * window._cwocViewOrder by _applyViewOrder() in main-init.js; an empty array means every
+ * view is hidden). Omni and Search are pinned in the split top row, never in this list.
+ */
+function _getMobileViewNames() {
+  var order = Array.isArray(window._cwocViewOrder) ? window._cwocViewOrder : _MOBILE_DEFAULT_VIEW_ORDER;
+  return order.filter(function (n) { return n !== 'Omni' && n !== 'Search'; });
+}
+
+/** Find the dashboard tab element for a view name via its filterChits('Name') onclick. */
+function _findTabForView(name) {
+  var tabs = document.querySelectorAll('.tabs .tab');
+  for (var i = 0; i < tabs.length; i++) {
+    var m = (tabs[i].getAttribute('onclick') || '').match(/filterChits\('([^']+)'\)/);
+    if (m && m[1] === name) return tabs[i];
+  }
+  return null;
+}
+
+/** Build one option element for a view name (Omni, Search, or a tab). Returns null if no tab exists. */
+function _buildMobileViewOption(name, closeFn) {
+  var tab = (name === 'Omni') ? null : _findTabForView(name);
+  var opt = document.createElement('div');
+  opt.className = 'mobile-view-option';
+  if (name === 'Omni') {
+    opt.innerHTML = '<img src="/static/images/cwod_logo.png" alt="" /><span class="tab-label">Omni</span>';
+    if (typeof currentTab !== 'undefined' && currentTab === 'Omni') opt.classList.add('active');
+  } else if (tab) {
+    opt.innerHTML = tab.innerHTML;
+    if (name === 'Search') opt.innerHTML += '<span class="tab-label">Search</span>';
+    if (tab.classList.contains('active')) opt.classList.add('active');
+  } else {
+    return null;
+  }
+  opt.addEventListener('click', function () {
+    closeFn();
+    if (name === 'Omni') {
+      var trigger = document.getElementById('omni-trigger');
+      if (trigger) trigger.click();
+    } else {
+      tab.click();
+    }
+  });
+  return opt;
+}
+
+/** (Re)build the view options inside the mobile Views panel, ahead of the close button. */
+function _buildMobileViewOptions(panel, closeFn) {
+  panel.querySelectorAll('.mobile-view-option, .mobile-view-split').forEach(function (o) { o.remove(); });
+  var closeBtn = panel.querySelector('.mobile-views-close');
+  // Split top row: Omni (left) + Search (right)
+  var split = document.createElement('div');
+  split.className = 'mobile-view-split';
+  ['Omni', 'Search'].forEach(function (name) {
+    var opt = _buildMobileViewOption(name, closeFn);
+    if (opt) split.appendChild(opt);
+  });
+  panel.insertBefore(split, closeBtn);
+  _getMobileViewNames().forEach(function (name) {
+    var opt = _buildMobileViewOption(name, closeFn);
+    if (opt) panel.insertBefore(opt, closeBtn);
+  });
 }
 
 /**

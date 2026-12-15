@@ -17,6 +17,7 @@ Every chit, contact, and settings record has a **sync version** — a number tha
 - **Online** — Changes propagate instantly to all connected devices via WebSocket
 - **Offline** — Edits are stored locally on the device and pushed to the server when connectivity returns
 - **First sync** — A new device downloads your entire dataset on its first connection
+- **Pull to refresh (Android app)** — Pulling down in any view (Tasks, Notes, Calendar, Checklists, Alerts, Projects, Indicators, Email, Omni View, Notebook, Search, People), in the [Badges](/frontend/html/help.html#badges) and [Weather](/frontend/html/help.html#weather) pages, and in the [Chit Editor](/frontend/html/help.html#editor) runs the same sync: it pushes your unsynced local edits, then pulls every change from the server (chits, contacts, settings, tag renames). Alerts, Badges and Weather then also refresh their own data (standalone alerts, notifications, badge list, forecast). In the Chit Editor the open chit is reloaded with the server's version; if you have unsaved edits they are kept and only the attachment list is updated.
 
 ## Device Management
 

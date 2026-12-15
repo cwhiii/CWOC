@@ -97,6 +97,7 @@ app.add_middleware(AuthMiddleware)
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: StarletteRequest, exc: HTTPException):
@@ -112,6 +113,16 @@ async def http_exception_handler(request: StarletteRequest, exc: HTTPException):
 
 
 
+from fastapi.exceptions import RequestValidationError
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: StarletteRequest, exc: RequestValidationError):
+    """Log which field failed validation (422) so the server log shows the cause."""
+    errors = exc.errors()
+    logger.error(
+        f"[422] {request.method} {request.url.path} validation failed: "
+        + "; ".join(f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')} (input={str(e.get('input', ''))[:80]!r})" for e in errors)
+    )
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 # ═══════════════════════════════════════════════════════════════════════════
 # Database Initialization & Migrations
 # (executed at import time, same order as the original monolith)
@@ -227,6 +238,9 @@ from src.backend.migrations import (
     migrate_fix_sent_email_draft_tags,
     migrate_add_sound_library,
     migrate_standardize_quick_reminder_alerts,
+    migrate_resync_chits_with_attachments,
+    migrate_resync_chits_with_attachments_v2,
+    migrate_materialize_parent_tags,
     run_once,
 )
 
@@ -363,6 +377,9 @@ except Exception as _se:
 run_once(migrate_fix_sent_email_draft_tags)
 run_once(migrate_add_sound_library)
 run_once(migrate_standardize_quick_reminder_alerts)
+run_once(migrate_resync_chits_with_attachments)
+run_once(migrate_resync_chits_with_attachments_v2)
+run_once(migrate_materialize_parent_tags)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -376,6 +393,7 @@ from src.backend.routes.chits_search import router as chits_search_router
 from src.backend.routes.chits_import import router as chits_import_router
 from src.backend.routes.trash import router as trash_router
 from src.backend.routes.settings import router as settings_router
+from src.backend.routes.tags import router as tags_router
 from src.backend.routes.contacts import router as contacts_router
 from src.backend.routes.audit import router as audit_router
 from src.backend.routes.health import router as health_router
@@ -412,6 +430,7 @@ app.include_router(trash_router)
 app.include_router(sharing_router)
 app.include_router(notifications_router)
 app.include_router(settings_router)
+app.include_router(tags_router)
 app.include_router(contacts_router)
 app.include_router(audit_router)
 app.include_router(health_router)

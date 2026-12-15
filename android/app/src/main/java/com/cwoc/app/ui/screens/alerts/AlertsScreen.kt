@@ -5,8 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import com.cwoc.app.ui.components.PullToRefreshListScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,7 +45,6 @@ fun AlertsScreen(
     onCreateRule: ((com.cwoc.app.data.local.entity.ChitEntity) -> Unit)? = null
 ) {
     val selectedMode by viewModel.selectedMode.collectAsState()
-    val isRefreshing by viewModel.isRefreshing.collectAsState()
 
     // Sync sidebar mode changes to AlertsViewModel
     val sidebarState = sidebarStateViewModel?.state?.collectAsState()
@@ -57,28 +55,10 @@ fun AlertsScreen(
         }
     }
 
-    // Pull-to-refresh state
-    val pullToRefreshState = rememberPullToRefreshState()
-
-    if (pullToRefreshState.isRefreshing) {
-        LaunchedEffect(true) {
-            viewModel.refresh()
-            pullToRefreshState.endRefresh()
-        }
-    }
-
-    // End the pull-to-refresh indicator when ViewModel finishes refreshing
-    LaunchedEffect(isRefreshing) {
-        if (!isRefreshing && pullToRefreshState.isRefreshing) {
-            pullToRefreshState.endRefresh()
-        }
-    }
-
-    // ─── Content Area with Pull-to-Refresh ──────────────────────────────
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(pullToRefreshState.nestedScrollConnection)
+    // ─── Content Area with Pull-to-Refresh (shared sync + mode-specific refresh) ───
+    PullToRefreshListScreen(
+        modifier = modifier.fillMaxSize(),
+        onRefresh = { viewModel.refreshNow() }
     ) {
         // Crossfade between modes with 300ms animation
         Crossfade(
@@ -117,11 +97,5 @@ fun AlertsScreen(
                 }
             }
         }
-
-        // Pull-to-refresh indicator overlay
-        PullToRefreshContainer(
-            state = pullToRefreshState,
-            modifier = Modifier.align(Alignment.TopCenter)
-        )
     }
 }

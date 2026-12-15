@@ -2142,7 +2142,7 @@ function _renderOmniPinnedChecklists(contentEl, pinnedChecklists, viSettings) {
 var _OMNI_EMAIL_PAGE_SIZE = 3;
 
 /**
- * Renders the Omni Email section: unread emails from Omni-enabled bundles,
+ * Renders the Omni Email section: newest unread inbox emails from any account (bundles ignored),
  * paginated 3 at a time with "Previous 3" / "Next 3" navigation.
  *
  * Reuses _buildEmailCard(chit, viSettings) from main-email.js for card rendering.
@@ -2164,70 +2164,14 @@ function _renderOmniEmail(contentEl, allEmailChits) {
 
     var viSettings = (window._cwocSettings || {}).visual_indicators || {};
 
-    // Get Omni-enabled bundles
-    var omniBundles = _getOmniEnabledBundles();
-    console.log('[OmniEmail] omniBundles count:', omniBundles ? omniBundles.length : 'NULL');
-    console.log('[OmniEmail] omniBundles:', JSON.stringify((omniBundles || []).map(function(b) { return { id: b.id, name: b.name, omni_view: b.omni_view }; })));
-
-    // If no Omni-enabled bundles, nothing to show — hide section
-    if (!omniBundles || omniBundles.length === 0) {
-        console.log('[OmniEmail] NO Omni-enabled bundles — hiding section');
-        var sectionEl = contentEl.parentElement;
-        if (sectionEl) sectionEl.style.display = "none";
-        return;
-    }
-
-    // Build the set of Omni bundle tag IDs for fast lookup
-    var omniBundleTags = omniBundles.map(function(b) {
-        return 'CWOC_System/BundleID/' + b.id;
-    });
-    // Check if any Omni-enabled bundle is the catch-all
-    var hasCatchAll = omniBundles.some(function(b) {
-        return b.is_catch_all;
-    });
-    console.log('[OmniEmail] omniBundleTags:', JSON.stringify(omniBundleTags), 'hasCatchAll:', hasCatchAll);
-
-    // Filter: email_message_id present, email_read === false, tags include an Omni-enabled bundle
+    // Unread received emails from any inbox, regardless of bundles.
+    // Sent/trash/draft chits are excluded via email_folder.
     var unreadOmniEmails = (allEmailChits || []).filter(function(chit) {
         if (!chit.email_message_id) return false;
         if (chit.email_read) return false;
-
-        // Check if any tag matches an Omni-enabled bundle
-        var tags = chit.tags || [];
-        if (typeof tags === 'string') {
-            try { tags = JSON.parse(tags); } catch (e) { return false; }
-        }
-
-        // Check if email has a matching bundle tag
-        var matchesNamedBundle = tags.some(function(t) {
-            var tagName = (typeof t === 'string') ? t : (t && t.name ? t.name : '');
-            return omniBundleTags.indexOf(tagName) !== -1;
-        });
-        if (matchesNamedBundle) return true;
-
-        // If catch-all bundle is Omni-enabled, include emails with NO bundle tag
-        if (hasCatchAll) {
-            var hasAnyBundleTag = tags.some(function(t) {
-                var tagName = (typeof t === 'string') ? t : (t && t.name ? t.name : '');
-                return tagName.indexOf('CWOC_System/BundleID/') === 0;
-            });
-            if (!hasAnyBundleTag) return true;
-        }
-
-        return false;
+        return !chit.email_folder || chit.email_folder === 'inbox';
     });
-    console.log('[OmniEmail] unreadOmniEmails after filter:', unreadOmniEmails.length);
-
-    // Log first few email chits for debugging tag matching
-    if (allEmailChits && allEmailChits.length > 0) {
-        var sample = allEmailChits.slice(0, 5);
-        sample.forEach(function(chit, i) {
-            var tags = chit.tags || [];
-            if (typeof tags === 'string') { try { tags = JSON.parse(tags); } catch(e) { tags = []; } }
-            console.log('[OmniEmail] Sample email[' + i + ']: id=' + chit.id + ', email_read=' + chit.email_read + ', subject=' + (chit.title || '').substring(0, 40) + ', tags=' + JSON.stringify(tags).substring(0, 200));
-        });
-    }
-
+    console.log('[OmniEmail] unread inbox emails:', unreadOmniEmails.length, 'of', allEmailChits ? allEmailChits.length : 0);
     // Sort by email_date descending (most recent first)
     unreadOmniEmails.sort(function(a, b) {
         var dateA = a.email_date ? new Date(a.email_date) : new Date(0);
@@ -2268,7 +2212,7 @@ function _renderOmniEmail(contentEl, allEmailChits) {
             var prevBtn = document.createElement("button");
             prevBtn.type = "button";
             prevBtn.className = "omni-email-page-btn";
-            prevBtn.textContent = "← Previous 3";
+            prevBtn.textContent = "← Previous " + _OMNI_EMAIL_PAGE_SIZE;
             prevBtn.addEventListener("click", function() {
                 _omniEmailPage--;
                 _renderOmniEmail(contentEl, allEmailChits);
@@ -2280,7 +2224,7 @@ function _renderOmniEmail(contentEl, allEmailChits) {
             var nextBtn = document.createElement("button");
             nextBtn.type = "button";
             nextBtn.className = "omni-email-page-btn";
-            nextBtn.textContent = "Next 3 →";
+            nextBtn.textContent = "Next " + _OMNI_EMAIL_PAGE_SIZE + " →";
             nextBtn.addEventListener("click", function() {
                 _omniEmailPage++;
                 _renderOmniEmail(contentEl, allEmailChits);

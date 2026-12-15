@@ -10,13 +10,12 @@ import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
 import com.cwoc.app.R
 import com.cwoc.app.widget.config.BaseWidgetConfigActivity
+import com.cwoc.app.widget.refresh.WidgetDataProvider
+import com.cwoc.app.widget.refresh.WidgetLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 
 /**
  * Configuration activity for the Weather Widget.
@@ -75,6 +74,7 @@ class WeatherWidgetConfigActivity : BaseWidgetConfigActivity() {
                 saveConfig("weather_lat_$appWidgetId", selectedLat.toString())
                 saveConfig("weather_lon_$appWidgetId", selectedLon.toString())
                 saveConfig("weather_label_$appWidgetId", selectedLabel!!)
+                WidgetLog.log(applicationContext, "WeatherConfig", "saved widget $appWidgetId → '$selectedLabel' $selectedLat,$selectedLon")
                 finishWithResult()
             }
         }
@@ -123,10 +123,13 @@ class WeatherWidgetConfigActivity : BaseWidgetConfigActivity() {
                 val settings = db.settingsDao().get()
                 db.close()
 
+                WidgetLog.log(applicationContext, "WeatherConfig", "raw savedLocations JSON: ${settings?.savedLocations}")
                 parseSavedLocations(settings?.savedLocations)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                WidgetLog.error(applicationContext, "WeatherConfig", "loadSavedLocations", e)
                 emptyList()
             }
+            WidgetLog.log(applicationContext, "WeatherConfig", "loaded ${locations.size} saved locations: ${locations.map { it.label + " | " + it.address + " | " + it.lat + "," + it.lon }}")
 
             withContext(Dispatchers.Main) {
                 savedLocations = locations
@@ -210,6 +213,7 @@ class WeatherWidgetConfigActivity : BaseWidgetConfigActivity() {
 
             savedLocationsList.setOnItemClickListener { _, _, position, _ ->
                 val location = savedLocations[position]
+                WidgetLog.log(applicationContext, "WeatherConfig", "selected saved location #$position label='${location.label}' address='${location.address}' lat=${location.lat} lon=${location.lon}")
                 geocodeError.visibility = View.GONE
 
                 if (location.lat != null && location.lon != null) {
@@ -292,42 +296,10 @@ class WeatherWidgetConfigActivity : BaseWidgetConfigActivity() {
     }
 
     /**
-     * Perform geocoding via the server's /api/geocode endpoint.
-     * This uses the same progressive fallback (zoom-out) as the desktop weather.
-     * Returns (lat, lon) pair on success, null on failure.
+     * Geocode via the server's /api/geocode proxy with the same progressive fallback
+     * the web uses (see WidgetDataProvider.geocodeAddress). Blocking — call on IO.
      */
     private fun performGeocode(query: String): Pair<Double, Double>? {
-        return try {
-            // Get server URL from SharedPreferences
-            val appPrefs = getSharedPreferences("cwoc_prefs", MODE_PRIVATE)
-            val serverUrl = appPrefs.getString("server_url", null)?.trimEnd('/') ?: return null
-            val authToken = appPrefs.getString("auth_token", null) ?: return null
-
-            val encodedQuery = URLEncoder.encode(query, "UTF-8")
-            val urlStr = "$serverUrl/api/geocode?q=$encodedQuery"
-            val url = URL(urlStr)
-            val connection = url.openConnection() as HttpURLConnection
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("User-Agent", "CWOC-Android-Widget/1.0")
-            connection.setRequestProperty("Authorization", "Bearer $authToken")
-
-            val responseCode = connection.responseCode
-            if (responseCode != 200) return null
-
-            val responseBody = connection.inputStream.bufferedReader().readText()
-            val json = org.json.JSONObject(responseBody)
-            val results = json.optJSONArray("results")
-            if (results == null || results.length() == 0) return null
-
-            val firstResult = results.getJSONObject(0)
-            val lat = firstResult.getDouble("lat")
-            val lon = firstResult.getDouble("lon")
-
-            Pair(lat, lon)
-        } catch (_: Exception) {
-            null
-        }
+        return WidgetDataProvider.geocodeAddress(applicationContext, query)
     }
 }

@@ -54,7 +54,9 @@ import com.cwoc.app.ui.theme.CwocInputDefaults
 fun IndependentStopwatchCard(
     alert: StandaloneAlertEntity,
     viewModel: AlertsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Odd position in its section: use the alternate (darker) shade */
+    alternate: Boolean = false
 ) {
     val runtime = remember(alert.id) {
         viewModel.getOrCreateStopwatchRuntime(alert.id)
@@ -69,54 +71,42 @@ fun IndependentStopwatchCard(
         nameText = alert.name ?: ""
     }
 
+    // Darker parchment + one border; no outer padding (the board sets the spacing)
     Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+            containerColor = com.cwoc.app.ui.components.AlertCardColors.background(alternate),
+            contentColor = com.cwoc.app.ui.components.AlertCardColors.Content
+        ),
+        border = androidx.compose.foundation.BorderStroke(1.dp, com.cwoc.app.ui.components.AlertCardColors.Border),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            // --- Header row: Name field + Delete button ---
+            // --- Header row: name · ❌ delete — at the control height ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
+                com.cwoc.app.ui.components.AlertNameField(
                     value = nameText,
                     onValueChange = { nameText = it },
-                    placeholder = { Text("Stopwatch name") },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { focusState ->
-                            if (!focusState.isFocused && nameText != (alert.name ?: "")) {
-                                viewModel.updateStandaloneAlert(
-                                    alert.id,
-                                    mapOf("_type" to "stopwatch", "name" to nameText)
-                                )
-                            }
-                        },
-                    colors = CwocInputDefaults.outlinedColors()
-                )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                // Delete button
-                TextButton(
-                    onClick = {
-                        viewModel.deleteStandaloneAlert(alert.id)
+                    placeholder = "Stopwatch name",
+                    onCommit = { committed ->
+                        if (committed != (alert.name ?: "")) {
+                            viewModel.updateStandaloneAlert(
+                                alert.id,
+                                mapOf("_type" to "stopwatch", "name" to committed)
+                            )
+                        }
                     },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Text("❌", fontSize = 16.sp)
-                }
+                    modifier = Modifier.weight(1f)
+                )
+                com.cwoc.app.ui.components.AlertDeleteButton(onClick = { viewModel.deleteStandaloneAlert(alert.id) })
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -165,14 +155,18 @@ fun IndependentStopwatchCard(
                 // Lap button (only active when running)
                 OutlinedButton(
                     onClick = { runtime.lap() },
-                    enabled = stopwatchState.isRunning
+                    enabled = stopwatchState.isRunning,
+                    colors = cardOutlinedButtonColors(),
+                    border = cardOutlinedButtonBorder()
                 ) {
                     Text("Lap")
                 }
 
                 // Reset button
                 OutlinedButton(
-                    onClick = { runtime.reset() }
+                    onClick = { runtime.reset() },
+                    colors = cardOutlinedButtonColors(),
+                    border = cardOutlinedButtonBorder()
                 ) {
                     Text("Reset")
                 }
@@ -200,3 +194,13 @@ fun IndependentStopwatchCard(
         }
     }
 }
+
+// Outlined buttons on the brown card: light text and outline (disabled stays readable)
+@androidx.compose.runtime.Composable
+private fun cardOutlinedButtonColors() = ButtonDefaults.outlinedButtonColors(
+    contentColor = com.cwoc.app.ui.components.AlertCardColors.Content,
+    disabledContentColor = com.cwoc.app.ui.components.AlertCardColors.Content.copy(alpha = 0.7f)
+)
+
+private fun cardOutlinedButtonBorder() =
+    androidx.compose.foundation.BorderStroke(1.dp, com.cwoc.app.ui.components.AlertCardColors.Content)

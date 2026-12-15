@@ -36,7 +36,8 @@
             android:background="@drawable/widget_progress_track">
 
             <!-- Colored fill view (width set programmatically) -->
-            <View
+            <!-- FrameLayout, not View: RemoteViews refuses to inflate plain android.view.View -->
+            <FrameLayout
                 android:id="@+id/progress_bar_fill"
                 android:layout_width="1dp"
                 android:layout_height="match_parent"

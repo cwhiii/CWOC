@@ -172,18 +172,23 @@ class AlertsViewModel @Inject constructor(
      * Re-fetches data for the current mode (pull-to-refresh).
      */
     fun refresh() {
-        viewModelScope.launch {
-            _isRefreshing.value = true
-            try {
-                when (_selectedMode.value) {
-                    "list" -> refreshChitsMode()
-                    "independent" -> refreshIndependentMode()
-                    "notifications" -> refreshNotificationsMode()
-                    "reminders" -> refreshRemindersMode()
-                }
-            } finally {
-                _isRefreshing.value = false
+        viewModelScope.launch { refreshNow() }
+    }
+
+    /**
+     * Suspending form of [refresh] so pull-to-refresh can wait for completion.
+     * Chit-based modes (list, reminders) need nothing extra: the shared
+     * pull-to-refresh sync already updated the chits their Flows observe.
+     */
+    suspend fun refreshNow() {
+        _isRefreshing.value = true
+        try {
+            when (_selectedMode.value) {
+                "independent" -> refreshIndependentMode()
+                "notifications" -> refreshNotificationsMode()
             }
+        } finally {
+            _isRefreshing.value = false
         }
     }
 
@@ -207,12 +212,6 @@ class AlertsViewModel @Inject constructor(
                 _alertChits.value = chits
             }
         }
-    }
-
-    private suspend fun refreshChitsMode() {
-        // Trigger incremental sync to refresh local chit data
-        syncRepository.performIncrementalSync()
-        // The Flow collection will automatically update _alertChits
     }
 
     // --- Independent mode ---
@@ -274,12 +273,6 @@ class AlertsViewModel @Inject constructor(
                 _reminders.value = reminderChits.sortedBy { it.pointInTime }
             }
         }
-    }
-
-    private suspend fun refreshRemindersMode() {
-        // Trigger incremental sync to refresh local chit data
-        syncRepository.performIncrementalSync()
-        // The Flow collection will automatically update _reminders
     }
 
     // --- Convenience accessors for notifications split ---
@@ -494,25 +487,37 @@ class AlertsViewModel @Inject constructor(
 
     /**
      * Creates a new alarm with defaults:
-     * - time = current time + 1 minute as "HH:MM"
-     * - days = [today's day abbreviation, e.g. "Mon"]
+     * - time = "" (none until the user picks one — an alarm with no time never rings)
+     * - days = [] (picking a time turns on today if no day is chosen)
      * - enabled = true
      * - name = ""
      *
      * Requirements: 3.6, 4.9, 4.2, 4.4, 4.6, 4.7, 4.8
      */
+    /** Type ("alarm"/"timer"/"stopwatch") of an alert just created, so the board scrolls its section into view. */
+    private val _newlyCreatedType = MutableStateFlow<String?>(null)
+    val newlyCreatedType: StateFlow<String?> = _newlyCreatedType.asStateFlow()
+    fun consumeNewlyCreated() { _newlyCreatedType.value = null }
+
+    /** Id of a just-created alarm whose card should open its time picker right away. */
+    private val _openTimePickerForId = MutableStateFlow<String?>(null)
+    val openTimePickerForId: StateFlow<String?> = _openTimePickerForId.asStateFlow()
+    fun consumeOpenTimePicker() { _openTimePickerForId.value = null }
+
+    /** Id of a just-created timer whose card should focus its duration input right away. */
+    private val _focusDurationForId = MutableStateFlow<String?>(null)
+    val focusDurationForId: StateFlow<String?> = _focusDurationForId.asStateFlow()
+    fun consumeFocusDuration() { _focusDurationForId.value = null }
+
     fun createAlarm() {
         viewModelScope.launch {
-            val now = LocalTime.now().plusMinutes(1)
-            val time = "%02d:%02d".format(now.hour, now.minute)
-            val today = LocalDateTime.now().dayOfWeek
-            val dayAbbreviation = today.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
-            // e.g. "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"
-
+            // No time until the user sets one (an alarm with no time is never
+            // scheduled). No repeat days (rings once) and Ephemeral on by default.
             val data = mapOf<String, Any?>(
-                "time" to time,
-                "days" to listOf(dayAbbreviation),
-                "enabled" to true
+                "time" to "",
+                "days" to emptyList<String>(),
+                "enabled" to true,
+                "ephemeral" to true
             )
             val result = standaloneAlertRepository.create(type = "alarm", name = "", data = data)
             result.onFailure { e ->
@@ -521,6 +526,9 @@ class AlertsViewModel @Inject constructor(
             }
             result.onSuccess {
                 android.util.Log.d("CWOC_ALERTS", "createAlarm SUCCESS: id=${it.id}")
+                _newlyCreatedType.value = "alarm"
+                // New alarm: go straight to choosing its time
+                _openTimePickerForId.value = it.id
             }
         }
     }
@@ -546,6 +554,9 @@ class AlertsViewModel @Inject constructor(
             }
             result.onSuccess {
                 android.util.Log.d("CWOC_ALERTS", "createTimer SUCCESS: id=${it.id}")
+                _newlyCreatedType.value = "timer"
+                // New timer: go straight to entering its duration
+                _focusDurationForId.value = it.id
             }
         }
     }
@@ -561,7 +572,12 @@ class AlertsViewModel @Inject constructor(
         viewModelScope.launch {
             val data = emptyMap<String, Any?>()
             val result = standaloneAlertRepository.create(type = "stopwatch", name = "", data = data)
+            result.onFailure { e ->
+                android.util.Log.e("CWOC_ALERTS", "createStopwatch FAILED: ${e.message}", e)
+                _errorMessage.value = "Create stopwatch failed: ${e.message}"
+            }
             result.onSuccess { dto ->
+                _newlyCreatedType.value = "stopwatch"
                 // Auto-start the stopwatch runtime for the newly created alert
                 val runtime = getOrCreateStopwatchRuntime(dto.id)
                 runtime.start()
@@ -586,13 +602,69 @@ class AlertsViewModel @Inject constructor(
      *
      * Requirements: 4.9, 5.15, 6.9
      */
+    // --- Delete with undo (same 5 s undo toast as chit deletes) ---
+
+    /** An independent alert hidden pending undo, and the toast message for it. */
+    data class PendingAlertDelete(val id: String, val message: String)
+
+    private val _pendingAlertDelete = MutableStateFlow<PendingAlertDelete?>(null)
+    val pendingAlertDelete: StateFlow<PendingAlertDelete?> = _pendingAlertDelete.asStateFlow()
+
+    /** Finalize deletes outside viewModelScope, so leaving the screen can't cancel them. */
+    private val deleteScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
+    /** Hide the alert and show the undo toast; the server delete runs when it expires. */
     fun deleteStandaloneAlert(id: String) {
         viewModelScope.launch {
-            standaloneAlertRepository.delete(id)
-            // Clean up any associated runtimes
-            removeTimerRuntime(id)
-            removeStopwatchRuntime(id)
+            // A new delete finalizes the previous one (one undo toast at a time)
+            _pendingAlertDelete.value?.let { previous ->
+                if (previous.id != id) finalizeAlertDelete(previous.id)
+            }
+            // Pause a running timer/stopwatch so it can't fire while hidden
+            timerRuntimes[id]?.pause()
+            stopwatchRuntimes[id]?.pause()
+            val removed = standaloneAlertRepository.beginDelete(id) ?: return@launch
+            val kind = when (removed.type) {
+                "alarm" -> "Alarm"
+                "timer" -> "Timer"
+                "stopwatch" -> "Stopwatch"
+                else -> "Alert"
+            }
+            val name = removed.name?.takeIf { it.isNotBlank() }
+            _pendingAlertDelete.value = PendingAlertDelete(id, if (name != null) "$kind \"$name\" deleted" else "$kind deleted")
         }
+    }
+
+    /** Undo tapped: put the alert back. */
+    fun undoAlertDelete() {
+        val pending = _pendingAlertDelete.value ?: return
+        _pendingAlertDelete.value = null
+        viewModelScope.launch { standaloneAlertRepository.undoDelete(pending.id) }
+    }
+
+    /** Undo window over (or another delete started): delete on the server. */
+    fun finalizeAlertDelete(id: String? = null) {
+        val target = id ?: _pendingAlertDelete.value?.id ?: return
+        if (_pendingAlertDelete.value?.id == target) _pendingAlertDelete.value = null
+        deleteScope.launch {
+            val result = standaloneAlertRepository.finalizeDelete(target)
+            if (result.isSuccess) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    removeTimerRuntime(target)
+                    removeStopwatchRuntime(target)
+                }
+            } else {
+                _errorMessage.value = "Could not delete the alert — it was restored."
+            }
+        }
+    }
+
+    override fun onCleared() {
+        // Leaving the screen during the undo window still deletes
+        _pendingAlertDelete.value?.let { finalizeAlertDelete(it.id) }
+        super.onCleared()
     }
 
     // --- Reminder actions (Requirements: 9.6, 9.7, 9.8, 9.9, 9.10) ---

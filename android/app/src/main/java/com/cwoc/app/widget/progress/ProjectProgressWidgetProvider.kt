@@ -11,10 +11,7 @@ import android.widget.RemoteViews
 import com.cwoc.app.MainActivity
 import com.cwoc.app.R
 import com.cwoc.app.widget.refresh.WidgetDataProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
+import com.cwoc.app.widget.refresh.WidgetLog
 
 /**
  * Project Progress widget — displays a horizontal progress bar showing
@@ -37,22 +34,23 @@ class ProjectProgressWidgetProvider : AppWidgetProvider() {
         private const val DEFAULT_PROGRESS_COLOR = 0xFF6b4e31.toInt()
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        scope.launch {
+        WidgetLog.log(context, "ProjectProgress", "onUpdate ids=${appWidgetIds.joinToString()}")
+        WidgetLog.runAsync(this, context, "ProjectProgress", "onUpdate") {
             // Auth guard: check if user is logged in
             if (!WidgetDataProvider.isLoggedIn(context)) {
+                WidgetLog.log(context, "ProjectProgress", "not logged in → auth guard")
                 appWidgetIds.forEach { widgetId ->
                     val views = RemoteViews(context.packageName, R.layout.widget_project_progress)
                     showAuthGuard(views)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
-                return@launch
+                return@runAsync
             }
 
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -62,6 +60,7 @@ class ProjectProgressWidgetProvider : AppWidgetProvider() {
 
                 // Read configured project ID from SharedPreferences
                 val projectId = prefs.getString("project_$widgetId", null)
+                WidgetLog.log(context, "ProjectProgress", "widget $widgetId: configured projectId=$projectId")
 
                 if (projectId.isNullOrBlank()) {
                     // No project configured — show unavailable state
@@ -72,6 +71,7 @@ class ProjectProgressWidgetProvider : AppWidgetProvider() {
 
                 // Fetch project progress data
                 val progress = WidgetDataProvider.getProjectProgress(context, projectId)
+                WidgetLog.log(context, "ProjectProgress", "widget $widgetId: progress=${progress?.let { "${it.completedCount}/${it.totalCount}" } ?: "null (unavailable)"}")
 
                 if (progress == null) {
                     // Project deleted or not found — show unavailable message
@@ -95,8 +95,8 @@ class ProjectProgressWidgetProvider : AppWidgetProvider() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 views.setOnClickPendingIntent(R.id.project_content, pendingIntent)
-
                 appWidgetManager.updateAppWidget(widgetId, views)
+                WidgetLog.log(context, "ProjectProgress", "updateAppWidget($widgetId) sent")
             }
         }
     }

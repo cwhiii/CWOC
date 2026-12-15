@@ -15,6 +15,7 @@ function displayNotebookView(chitsToDisplay) {
   chitList.innerHTML = "";
   var notebookView = document.createElement("div");
   notebookView.className = "notebook-view";
+  enableNotesWheelRouting(notebookView); // wheel = page scroll, Shift+wheel = scroll card
   var _viSettings = (window._cwocSettings || {}).visual_indicators || {};
 
   // Combine: chits with notes OR chits with checklist items
