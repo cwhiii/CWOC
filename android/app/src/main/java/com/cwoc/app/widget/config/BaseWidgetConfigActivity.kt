@@ -63,7 +63,34 @@ abstract class BaseWidgetConfigActivity : AppCompatActivity() {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         }
         setResult(Activity.RESULT_OK, resultIntent)
+        requestWidgetUpdate()
         finish()
+    }
+
+    /**
+     * Ask this widget's provider to redraw now that config is saved. The system's
+     * initial onUpdate fires before configuration finishes (no location/settings yet),
+     * so without this the widget keeps showing its "unavailable" state.
+     */
+    private fun requestWidgetUpdate() {
+        try {
+            val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)?.provider
+            if (provider == null) {
+                android.util.Log.e("WidgetConfig", "requestWidgetUpdate: no provider for widget $appWidgetId")
+                return
+            }
+            val updateIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+                component = provider
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(appWidgetId))
+            }
+            sendBroadcast(updateIntent)
+            com.cwoc.app.widget.refresh.WidgetLog.log(
+                applicationContext, "WidgetConfig",
+                "requested update for widget $appWidgetId via ${provider.className}"
+            )
+        } catch (e: Exception) {
+            android.util.Log.e("WidgetConfig", "requestWidgetUpdate failed for widget $appWidgetId: ${e.message}", e)
+        }
     }
 
     /**

@@ -93,7 +93,8 @@ fun IndependentAlarmCard(
     val alarmData = remember(alert.data) {
         try {
             val type = object : TypeToken<Map<String, Any>>() {}.type
-            gson.fromJson<Map<String, Any>>(alert.data, type)
+            // "null" data (e.g. a just-created alarm) parses to null: treat it as empty
+            gson.fromJson<Map<String, Any>?>(alert.data, type) ?: emptyMap()
         } catch (_: Exception) {
             emptyMap()
         }

@@ -70,7 +70,14 @@ class StandaloneAlertRepository @Inject constructor(
             val response = apiService.createStandaloneAlert(body)
             if (response.isSuccessful) {
                 val dto = response.body()!!
-                standaloneAlertDao.insert(dto.toEntity())
+                // POST returns the alert's fields at the top level (no "data" key), so the
+                // DTO's data is null; cache the fields we sent instead
+                @Suppress("SENSELESS_COMPARISON")
+                val entity = if (dto.data == null || dto.data.isEmpty()) {
+                    android.util.Log.d("CWOC_STANDALONE", "create: response has no data map, caching the sent fields for ${dto.id}")
+                    dto.toEntity().copy(data = gson.toJson(body), name = dto.name ?: name)
+                } else dto.toEntity()
+                standaloneAlertDao.insert(entity)
                 // Log success to client-log
                 try {
                     apiService.postClientLog(com.cwoc.app.data.remote.dto.ClientLogRequest(
@@ -186,12 +193,14 @@ class StandaloneAlertRepository @Inject constructor(
     }
 
     /** Converts a StandaloneAlertDto to a StandaloneAlertEntity for Room storage. */
+    @Suppress("SENSELESS_COMPARISON")
     private fun StandaloneAlertDto.toEntity(): StandaloneAlertEntity {
         return StandaloneAlertEntity(
             id = id,
             type = type,
             name = name,
-            data = gson.toJson(data),
+            // Gson can leave data null despite the Kotlin default; store {} instead of "null"
+            data = gson.toJson(if (data == null) emptyMap<String, Any?>() else data),
             createdDatetime = createdDatetime,
             modifiedDatetime = modifiedDatetime
         )

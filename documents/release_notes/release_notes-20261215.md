@@ -1,4 +1,17 @@
 # Release Notes — 2026-12-15
+## cwoc_server-20261215_1439
+Weather forecasts for the app now geocode saved locations with the same progressive fallback as the web (full address, no zip, city/state), so all saved locations appear instead of only the ones that geocoded on the first try.
+## cwoc_app-20261215_1439
+App weather button no longer fails with "unexpected URL scheme" (it read the server URL from the wrong prefs file), and the modal no longer sends the device token to Open-Meteo.
+## cwoc_app-20261215_1435
+Fixed an app build error in StandaloneAlertRepository (misplaced @Suppress annotation).
+
+## cwoc_app-20261215_1425
+
+Weather widget (and other configurable widgets) now redraw right after the config screen saves, instead of staying on "Weather unavailable".
+
+## cwoc_app-20261215_1423
+Fixed a crash when adding an independent alarm in the app: the create response carries no `data` map, so the new alarm was cached with `null` data; the app now caches the fields it sent, and the alarm card treats missing data as empty.
 ## cwoc_server-20261215_1415
 With several tabs open, the tab you are using now rings alarms: focusing or showing a tab makes it the lead tab (Web Locks `steal`), and the previous one steps down.
 ## cwoc_server-20261215_1412
