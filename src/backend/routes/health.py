@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 import time
 import urllib.request
@@ -101,6 +102,78 @@ async def geocode_proxy(q: str = Query(..., min_length=1)):
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _geocode_query_variants(address):
+    """Progressive fallback queries, mirroring _geocodeAddress() in shared-geocoding.js:
+    full address, no zip, periods->commas, comma-split tails, then city/state(+zip)."""
+    queries = [address]
+    no_zip = re.sub(r"\s*\d{5}(-\d{4})?\s*$", "", address).strip()
+    if no_zip and no_zip != address:
+        queries.append(no_zip)
+    normalized = re.sub(r"\.\s+", ", ", address)
+    if normalized != address:
+        queries.append(normalized)
+    parts = normalized.split(",")
+    if len(parts) >= 2:
+        queries.append(",".join(parts[1:]).strip())
+    if len(parts) >= 3:
+        queries.append(",".join(parts[-2:]).strip())
+    state_match = re.search(r"([A-Za-z\s]+),?\s+([A-Z]{2})\s*(\d{5})?", address)
+    if state_match:
+        city_state = state_match.group(1).strip() + ", " + state_match.group(2)
+        if state_match.group(3):
+            queries.append(city_state + " " + state_match.group(3))
+        queries.append(city_state)
+    seen = set()
+    unique = []
+    for query in queries:
+        key = query.lower().strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        unique.append(query)
+    return unique
+
+
+async def _geocode_one_query(query):
+    """Geocode one query via the shared cache + rate-limited Nominatim. Returns (lat, lon) or None."""
+    global _geocode_last_req
+    key = query.lower().strip()
+    cached = _geocode_cache.get(key)
+    if cached and (time.time() - cached["ts"]) < 86400:
+        return cached["lat"], cached["lon"]
+    async with _geocode_lock:
+        cached = _geocode_cache.get(key)
+        if cached and (time.time() - cached["ts"]) < 86400:
+            return cached["lat"], cached["lon"]
+        elapsed = time.time() - _geocode_last_req
+        if elapsed < 1.1:
+            await asyncio.sleep(1.1 - elapsed)
+        url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + urllib.parse.quote(query)
+        try:
+            _geocode_last_req = time.time()
+            loop = asyncio.get_event_loop()
+            data = await loop.run_in_executor(None, _sync_geocode_fetch, url)
+        except Exception as e:
+            logger.error(f"Geocode error for '{query}': {e}")
+            return None
+        if not data:
+            return None
+        lat = float(data[0]["lat"])
+        lon = float(data[0]["lon"])
+        _geocode_cache[key] = {"lat": lat, "lon": lon, "country_code": None, "ts": time.time()}
+        return lat, lon
+
+
+async def _geocode_with_fallback(address):
+    """Try each fallback query for an address until one geocodes. Returns (lat, lon) or None."""
+    for query in _geocode_query_variants(address):
+        coords = await _geocode_one_query(query)
+        if coords:
+            logger.info(f"Geocode '{address}' resolved via query '{query}'")
+            return coords
+    return None
+
+
 def _sync_weather_fetch_for_forecasts(url):
     """Blocking fetch for weather API — runs in thread pool."""
     req = urllib.request.Request(url, headers={"User-Agent": "CWOC-Weather/1.0"})
@@ -173,37 +246,11 @@ async def get_weather_forecasts(request: Request):
         lat = loc.get("lat")
         lon = loc.get("lon")
         if lat is None or lon is None:
-            # Try geocoding
-            key = address.lower().strip()
-            if key in _geocode_cache and (time.time() - _geocode_cache[key]["ts"]) < 86400:
-                lat = _geocode_cache[key]["lat"]
-                lon = _geocode_cache[key]["lon"]
+            coords = await _geocode_with_fallback(address)
+            if coords:
+                lat, lon = coords
             else:
-                async with _geocode_lock:
-                    # Re-check cache
-                    if key in _geocode_cache and (time.time() - _geocode_cache[key]["ts"]) < 86400:
-                        lat = _geocode_cache[key]["lat"]
-                        lon = _geocode_cache[key]["lon"]
-                    else:
-                        elapsed = time.time() - _geocode_last_req
-                        if elapsed < 1.1:
-                            await asyncio.sleep(1.1 - elapsed)
-                        geo_url = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + urllib.parse.quote(address)
-                        try:
-                            _geocode_last_req = time.time()
-                            loop = asyncio.get_event_loop()
-                            data = await loop.run_in_executor(None, _sync_geocode_fetch, geo_url)
-                            if data and len(data) > 0:
-                                lat = float(data[0]["lat"])
-                                lon = float(data[0]["lon"])
-                                _geocode_cache[key] = {"lat": lat, "lon": lon, "ts": time.time()}
-                            else:
-                                logger.warning(f"Weather forecasts: geocode failed for '{address}'")
-                                continue
-                        except Exception as e:
-                            logger.error(f"Weather forecasts: geocode error for '{address}': {e}")
-                            continue
-
+                logger.warning(f"Weather forecasts: geocode failed for '{address}' (all fallback queries)")
         if lat is None or lon is None:
             continue
 

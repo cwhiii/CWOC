@@ -1050,10 +1050,11 @@ private fun CwocApp(
         }
 
         if (showWeatherDialog) {
-            val weatherContext = androidx.compose.ui.platform.LocalContext.current
-            val weatherPrefs = weatherContext.getSharedPreferences("cwoc_prefs", android.content.Context.MODE_PRIVATE)
-            val serverUrl = weatherPrefs.getString("server_url", "") ?: ""
-            val authToken = weatherPrefs.getString("auth_token", "") ?: ""
+            // server_url lives in the encrypted prefs (not "cwoc_prefs"); NetworkFallbackState is the
+            // single source of truth for the active URL. The auth header is added by AuthInterceptor.
+            val serverUrl = networkFallbackState.activeUrl.value ?: networkFallbackState.primaryUrl ?: ""
+            val authToken = ""
+            android.util.Log.d("CWOC_WEATHER", "WeatherModal serverUrl='$serverUrl'")
             // Load cached forecasts from Room for offline modal display
             var cachedForecastMap by remember { mutableStateOf<Map<String, String?>>(emptyMap()) }
             LaunchedEffect(Unit) {

@@ -671,6 +671,8 @@ Contact endpoints are scoped by `owner_id`. Users can access their own contacts 
 | `GET /editor` | `editor(id)` | Serve `editor.html` (accepts `?id=` param) |
 | `GET /attachments` | `attachments_page()` | Serve `attachments.html` (all attachments grid) |
 | `GET /api/geocode` | `geocode_proxy(q)` | Geocoding proxy to OpenStreetMap Nominatim |
+| `GET /api/weather/forecasts` | `get_weather_forecasts(request)` | 16-day forecasts for all saved locations (used by the Android app); geocodes each via `_geocode_with_fallback` |
+| (helper) | `_geocode_query_variants(address)` / `_geocode_one_query(query)` / `_geocode_with_fallback(address)` | Progressive-fallback geocoding (full → no zip → city/state), mirrors `_geocodeAddress()` in shared-geocoding.js |
 | `POST /api/sync/send` | `sync_send_message(body)` | Post a sync message |
 | `GET /api/sync/poll` | `sync_poll(after)` | Poll for sync messages after a given ID; returns `missed: true` if messages were evicted, `last_id` for catch-up tracking |
 | `WS /ws/sync` | `websocket_sync(ws)` | WebSocket for real-time sync |

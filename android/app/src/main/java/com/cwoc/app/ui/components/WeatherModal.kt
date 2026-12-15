@@ -357,7 +357,7 @@ private suspend fun fetchWeatherData(
         val geoUrl = "$serverUrl/api/geocode?q=${java.net.URLEncoder.encode(address, "UTF-8")}"
         val geoRequest = Request.Builder()
             .url(geoUrl)
-            .addHeader("Authorization", "Bearer $authToken")
+            // Authorization is added by the app's AuthInterceptor
             .get()
             .build()
         val geoResponse = client.newCall(geoRequest).execute()
@@ -379,7 +379,8 @@ private suspend fun fetchWeatherData(
             "&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max" +
             "&timezone=auto&forecast_days=1"
         val wxRequest = Request.Builder().url(wxUrl).get().build()
-        val wxResponse = client.newCall(wxRequest).execute()
+        // Plain client: the app client's AuthInterceptor would send the CWOC device token to Open-Meteo
+        val wxResponse = OkHttpClient().newCall(wxRequest).execute()
         if (!wxResponse.isSuccessful) return@withContext null to "Weather API error"
 
         val wxBody = wxResponse.body?.string() ?: return@withContext null to "Empty weather response"
