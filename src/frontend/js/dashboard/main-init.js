@@ -948,7 +948,10 @@ function displayChits() {
 
   const searchText = document.getElementById("search")?.value?.toLowerCase() || "";
 
+  // Chits deleted locally (context menu / quick delete) are flagged immediately so the
+  // view updates before the server round-trip; undo clears the flag.
   let filteredChits = chits.filter((chit) => {
+    if (chit.deleted) return false;
     return chitMatchesSearch(chit, searchText);
   });
   console.log('[PERF] displayChits search filter: ' + (performance.now() - _dcPerfStart).toFixed(1) + 'ms (' + chits.length + ' → ' + filteredChits.length + ' chits)');
@@ -2453,6 +2456,43 @@ document.addEventListener("DOMContentLoaded", function () {
       return;
     }
 
+    // ── D: jump to today in the current calendar period ──
+    if (keyLower === 'd' && !e.shiftKey && !_hotkeyMode) {
+      if (currentTab !== 'Calendar') {
+        console.log('[CalTodayNav] ignored: currentTab=' + currentTab);
+        return;
+      }
+      if (document.querySelector('.cwoc-overlay, .modal-overlay, #clock-modal-overlay, #weather-modal-overlay, #cwoc-quick-alert-overlay')) {
+        console.log('[CalTodayNav] ignored: a modal/overlay is open');
+        return;
+      }
+      e.preventDefault();
+      console.log('[CalTodayNav] key=D view=' + currentView + ' -> goToToday');
+      goToToday();
+      return;
+    }
+    // ── Left/Right arrows: previous/next period in calendar views ──
+    if ((key === 'ArrowLeft' || key === 'ArrowRight') && !e.shiftKey && !_hotkeyMode) {
+      if (currentTab !== 'Calendar') {
+        console.log('[CalArrowNav] ignored: currentTab=' + currentTab);
+        return;
+      }
+      if (document.querySelector('.cwoc-overlay, .modal-overlay, #clock-modal-overlay, #weather-modal-overlay, #cwoc-quick-alert-overlay')) {
+        console.log('[CalArrowNav] ignored: a modal/overlay is open');
+        return;
+      }
+      // Only the mobile overlay sidebar blocks arrows — the desktop sidebar is open by default
+      var calSidebar = document.getElementById('sidebar');
+      if (calSidebar && calSidebar.classList.contains('active')
+          && typeof _isMobileOverlay === 'function' && _isMobileOverlay()) {
+        console.log('[CalArrowNav] ignored: mobile overlay sidebar is open');
+        return;
+      }
+      e.preventDefault();
+      console.log('[CalArrowNav] key=' + key + ' view=' + currentView + ' -> ' + (key === 'ArrowRight' ? 'nextPeriod' : 'previousPeriod'));
+      if (key === 'ArrowRight') nextPeriod(); else previousPeriod();
+      return;
+    }
     if (key === '.') {
       e.preventDefault();
       if (currentTab === 'Calendar') {

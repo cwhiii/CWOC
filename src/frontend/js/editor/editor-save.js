@@ -543,6 +543,7 @@ async function _saveInstanceException(dateStr) {
     if (chit.start_datetime) exception.start_datetime = chit.start_datetime;
     if (chit.end_datetime) exception.end_datetime = chit.end_datetime;
     if (chit.due_datetime) exception.due_datetime = chit.due_datetime;
+    if (chit.point_in_time) exception.point_in_time = chit.point_in_time;
     if (chit.note) exception.note = chit.note;
     if (chit.location) exception.location = chit.location;
 
@@ -676,6 +677,7 @@ async function saveChitAndStay() {
       if (chit.start_datetime) exception.start_datetime = chit.start_datetime;
       if (chit.end_datetime) exception.end_datetime = chit.end_datetime;
       if (chit.due_datetime) exception.due_datetime = chit.due_datetime;
+      if (chit.point_in_time) exception.point_in_time = chit.point_in_time;
       if (chit.note) exception.note = chit.note;
       if (chit.location) exception.location = chit.location;
       const resp = await fetch(`/api/chits/${chit.id}/recurrence-exceptions`, {

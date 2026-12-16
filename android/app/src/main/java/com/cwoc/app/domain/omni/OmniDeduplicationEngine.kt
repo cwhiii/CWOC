@@ -2,7 +2,10 @@ package com.cwoc.app.domain.omni
 
 import com.cwoc.app.data.local.entity.ChitEntity
 import com.cwoc.app.domain.recurrence.HabitPeriodCalculator
+import com.cwoc.app.domain.recurrence.RecurrenceEngine
+import com.cwoc.app.domain.recurrence.RecurrenceException
 import com.cwoc.app.domain.recurrence.RecurrenceRule
+import com.cwoc.app.util.parseStoredDateTime
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.time.Instant
@@ -205,14 +208,18 @@ object OmniDeduplicationEngine {
         // Pre-seed with habit IDs so they don't get double-processed
         habitChits.forEach { c -> seenChitIds.add(c.id) }
 
-        filteredChits.forEach { chit ->
+        // Repeating chits (Point in Time included): use today's occurrence when there is one,
+        // like the web's expandRecurrence in the Omni View
+        val candidates = filteredChits.map { chit ->
+            if (chit.habit || chit.recurrenceRule.isNullOrBlank() || chit.recurrenceRule == "null") chit
+            else todayOccurrence(chit, today) ?: chit
+        }
+        candidates.forEach { chit ->
             if (chit.id in placedIds) return@forEach
             // Web: if (chit.habit) return;
             if (chit.habit) return@forEach
             // Web: if (chit.status === 'Complete') return;
             if (chit.status == "Complete") return@forEach
-            // Web: if (chit.point_in_time && !chit.start_datetime && !chit.due_datetime) return;
-            if (!chit.pointInTime.isNullOrBlank() && chit.startDatetime.isNullOrBlank() && chit.dueDatetime.isNullOrBlank()) return@forEach
             // Web: if (chit.email_message_id || chit.email_status) return;
             if (!chit.emailMessageId.isNullOrBlank() || !chit.emailStatus.isNullOrBlank()) return@forEach
 
@@ -254,6 +261,19 @@ object OmniDeduplicationEngine {
             val hasDue = !chit.dueDatetime.isNullOrBlank()
             val isTask = !chit.status.isNullOrBlank()
 
+            // Point in Time today → Chrono Anchored (a 30-minute block from its time, like the calendar).
+            // Reminder chits were already placed in Reminders (step 0); past ones are hidden like past events.
+            if (!chit.pointInTime.isNullOrBlank() && !hasStart && !hasDue) {
+                val pitInstant = parseToInstant(chit.pointInTime!!)
+                if (pitInstant != null &&
+                    !pitInstant.isBefore(todayStart) && !pitInstant.isAfter(todayEnd) &&
+                    pitInstant.plusMillis(1800000).isAfter(nowInstant)
+                ) {
+                    chrono.add(chit)
+                    placedIds.add(chit.id)
+                }
+                return@forEach
+            }
             // Web: All-day events today → On Deck
             if (isAllDay && hasStart) {
                 val startInstant = parseToInstant(chit.startDatetime!!)
@@ -337,7 +357,7 @@ object OmniDeduplicationEngine {
 
         // ── Step 3: Sort chrono and soon ────────────────────────────────────────
         // Web: result.chrono.sort(function(a, b) { return a.start - b.start; });
-        val sortedChrono = chrono.sortedBy { it.startDatetime ?: it.dueDatetime }
+        val sortedChrono = chrono.sortedBy { it.startDatetime ?: it.dueDatetime ?: it.pointInTime }
         // Web: result.soon.sort by dueDate
         val sortedSoon = soon.sortedBy { it.dueDatetime ?: "9999-12-31" }
 
@@ -378,6 +398,64 @@ object OmniDeduplicationEngine {
     }
 
     // ─── Private Helpers ────────────────────────────────────────────────────────
+
+    /**
+     * Today's occurrence of a repeating chit as a copy whose start/end/due/point-in-time
+     * are shifted to today, or null when the series has no occurrence today.
+     * The base is start, else due, else point in time (same as the calendar expansion).
+     */
+    private fun todayOccurrence(chit: ChitEntity, today: LocalDate): ChitEntity? {
+        return try {
+            val rule = parseRecurrenceRule(chit.recurrenceRule) ?: return null
+            val baseStart = parseStoredDateTime(chit.startDatetime)
+                ?: parseStoredDateTime(chit.dueDatetime)
+                ?: parseStoredDateTime(chit.pointInTime)
+                ?: return null
+            val exceptions: List<RecurrenceException> =
+                if (chit.recurrenceExceptions.isNullOrBlank() || chit.recurrenceExceptions == "null") emptyList()
+                else gson.fromJson(chit.recurrenceExceptions, object : TypeToken<List<RecurrenceException>>() {}.type) ?: emptyList()
+            // The engine walks from the base (365 steps max), so jump an old plain series forward first
+            var walkBase = baseStart
+            if (rule.count == null && rule.byDay.isNullOrEmpty() && walkBase.toLocalDate().isBefore(today.minusDays(3))) {
+                val interval = rule.interval.coerceAtLeast(1).toLong()
+                val from = walkBase.toLocalDate()
+                val to = today.minusDays(3)
+                val gap = when (rule.freq.uppercase()) {
+                    "DAILY" -> ChronoUnit.DAYS.between(from, to)
+                    "WEEKLY" -> ChronoUnit.WEEKS.between(from, to)
+                    "MONTHLY" -> ChronoUnit.MONTHS.between(from, to)
+                    "YEARLY" -> ChronoUnit.YEARS.between(from, to)
+                    else -> 0L
+                }
+                val steps = (gap / interval) * interval
+                if (steps > 0) {
+                    walkBase = when (rule.freq.uppercase()) {
+                        "DAILY" -> walkBase.plusDays(steps)
+                        "WEEKLY" -> walkBase.plusWeeks(steps)
+                        "MONTHLY" -> walkBase.plusMonths(steps)
+                        else -> walkBase.plusYears(steps)
+                    }
+                }
+            }
+            val instance = RecurrenceEngine().expand(
+                rule = rule, baseStart = walkBase, baseEnd = null,
+                rangeStart = today, rangeEnd = today, exceptions = exceptions,
+                timezone = chit.timezone ?: "UTC"
+            ).firstOrNull { it.date == today && !it.isCompleted } ?: return null
+            val occurrenceStart = instance.startDatetime ?: return null
+            val delta = java.time.Duration.between(baseStart, occurrenceStart)
+            fun shifted(value: String?): String? =
+                parseStoredDateTime(value)?.plus(delta)?.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) ?: value
+            chit.copy(
+                startDatetime = shifted(chit.startDatetime),
+                endDatetime = shifted(chit.endDatetime),
+                dueDatetime = shifted(chit.dueDatetime),
+                pointInTime = shifted(chit.pointInTime)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Parse a checklist JSON string and determine if it has items.

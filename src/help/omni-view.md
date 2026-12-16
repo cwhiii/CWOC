@@ -22,7 +22,7 @@ The Omni View displays up to 8 configurable sections in a two-column layout (sin
 
 - **HST Bar** — A horizontal strip timeline of today. Shows a progress fill up to the current time, with chit icons at their scheduled positions and weather forecast icons at their predicted hours. Click a chit icon for quick-edit; click a weather icon for the weather modal
 - **Weather Bar** — Today's weather summary for your default location
-- **⏰ Chrono Anchored** — Timed events happening today, with time-until badges (e.g., "in 45 min"). Renders identically to the itinerary view
+- **⏰ Chrono Anchored** — Timed events happening today, with time-until badges (e.g., "in 45 min"). Renders identically to the itinerary view. [Point in Time](/frontend/html/help.html#recurrence) chits for today appear here too (each as a 30-minute block from its time), and [repeating](/frontend/html/help.html#recurrence) chits show today's occurrence. Like other events, an entry leaves the section once its block has ended
 - **🔜 On Deck** — All-day events today, untimed tasks due today, and habits due today. Habits show a 🔥 streak counter
 - **🗓️ Soon** — Items due this week (not today)
 - **📧 Email** — The newest unread inbox emails from every email account, regardless of bundle, 3 at a time (or your Omni email count) with Previous/Next paging. Email cards support all standard actions (swipe, mark read, reply)

@@ -430,7 +430,10 @@ function expandRecurrence(chit, rangeStart, rangeEnd, currentTz) {
         if (exception.title) instance.title = exception.title;
         if (exception.note !== undefined) instance.note = exception.note;
         if (exception.location !== undefined) instance.location = exception.location;
-        if (exception.start_datetime) {
+        if (info.isPointInTime) {
+          // Point in Time: the occurrence is a single moment (no start/end)
+          instance.point_in_time = exception.point_in_time || virtualStartIso;
+        } else if (exception.start_datetime) {
           instance.start_datetime = exception.start_datetime;
         } else if (!info.isDueOnly) {
           instance.start_datetime = virtualStartIso;
@@ -439,7 +442,9 @@ function expandRecurrence(chit, rangeStart, rangeEnd, currentTz) {
         if (exception.end_datetime) instance.end_datetime = exception.end_datetime;
         if (exception.due_datetime) instance.due_datetime = exception.due_datetime;
       } else {
-        if (info.isDueOnly) {
+        if (info.isPointInTime) {
+          instance.point_in_time = virtualStartIso;
+        } else if (info.isDueOnly) {
           instance.due_datetime = virtualStartIso;
         } else {
           instance.start_datetime = virtualStartIso;

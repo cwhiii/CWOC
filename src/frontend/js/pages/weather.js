@@ -409,6 +409,9 @@ function _wxUpdateDateDisplay() {
     return;
   }
 
+  // Flag the default location BEFORE reordering (falls back to the first saved
+  // location if none is marked). Only the default location shows weather on every day.
+  _wxMarkDefaultLocation(locations);
   // Apply saved row order if available
   var savedOrder = _wxGetSavedRowOrder();
   if (savedOrder && savedOrder.length > 0) {
@@ -484,6 +487,7 @@ async function _wxRefreshData() {
     // Load saved locations
     var locations = await loadSavedLocations();
     if (!locations || locations.length === 0) return;
+    _wxMarkDefaultLocation(locations);
 
     // Apply saved row order
     var savedOrder = _wxGetSavedRowOrder();
@@ -525,6 +529,16 @@ async function _wxRefreshData() {
 }
 
 /**
+ * Set loc._wxDefault on each saved location: true for the one marked is_default,
+ * or for the first one if none is marked.
+ */
+function _wxMarkDefaultLocation(locations) {
+  var hasDefault = locations.some(function (l) { return l.is_default === true; });
+  locations.forEach(function (l, i) {
+    l._wxDefault = hasDefault ? (l.is_default === true) : (i === 0);
+  });
+}
+/**
  * Fetch 16-day forecast for a single location.
  * Uses shared weather cache first, falls back to fresh fetch.
  * Returns { ok: true, daily: {...} } or { ok: false, error: string }.
@@ -537,7 +551,8 @@ async function _wxFetchForecast(loc) {
     // Check shared cache first
     if (typeof getWeatherFromCache === 'function') {
       var cached = getWeatherFromCache(address);
-      if (cached && cached.daily) {
+      // Ignore short (e.g. 1-day) cache entries; this page needs the full forecast
+      if (cached && cached.daily && cached.daily.time && cached.daily.time.length > 1) {
         return { ok: true, daily: cached.daily };
       }
     }
@@ -720,6 +735,13 @@ function _wxRenderTable(container, locations, results, weekStartDay, chitsByLocD
     for (var dd = 0; dd < daily.time.length; dd++) {
       var isToday = _wxIsToday(daily.time[dd]);
       var hasEvent = chitsByLocDate && chitsByLocDate[r] && chitsByLocDate[r][daily.time[dd]];
+      // Non-default locations only show weather on days with a chit at that location
+      if (!loc._wxDefault && !hasEvent) {
+        rowsHtml += '<div class="weather-day-block weather-day-empty"' +
+          (weekStartIndices[dd] ? ' data-wx-week-start="1"' : '') +
+          ' data-wx-date="' + daily.time[dd] + '" style="visibility:hidden;"></div>';
+        continue;
+      }
       var icon = _wxPageGetIcon(daily.weathercode[dd]);
       var highF = _convertTemp(daily.temperature_2m_max[dd]);
       var lowF = _convertTemp(daily.temperature_2m_min[dd]);
@@ -853,8 +875,32 @@ function _wxDrawWeekLines(container) {
     line.style.left = lineX + 'px';
     line.style.top = '0';
     line.style.height = fullHeight + 'px';
+    line.setAttribute('data-wx-line-x', lineX);
     table.appendChild(line);
   });
+  _wxInitWeekLineFade(table);
+}
+/**
+ * Hide each week separator once horizontal scrolling carries it to the sticky
+ * location column, and show it again when scrolling back.
+ */
+function _wxUpdateWeekLineFade(table) {
+  var header = table.querySelector('.weather-row .weather-row-header');
+  var headerWidth = header ? header.offsetWidth : 0;
+  var lines = table.querySelectorAll('.wx-week-line');
+  for (var i = 0; i < lines.length; i++) {
+    var lineX = parseFloat(lines[i].getAttribute('data-wx-line-x'));
+    var hidden = (lineX - table.scrollLeft) <= headerWidth;
+    lines[i].classList.toggle('wx-week-line-hidden', hidden);
+  }
+}
+function _wxInitWeekLineFade(table) {
+  if (!table._wxLineFadeBound) {
+    table._wxLineFadeBound = true;
+    table.addEventListener('scroll', function () { _wxUpdateWeekLineFade(table); }, { passive: true });
+    window.addEventListener('resize', function () { _wxUpdateWeekLineFade(table); });
+  }
+  _wxUpdateWeekLineFade(table);
 }
 
 // ── Drag-and-drop row reordering ─────────────────────────────────────────────
@@ -1248,7 +1294,7 @@ async function _wxAddCityRows(container, allChits, savedLocations, forecastDates
       if (!hasChit || !forecast) {
         // Empty placeholder to maintain alignment
         var wsAttrEmpty = weekStartIndices[dd] ? ' data-wx-week-start="1"' : '';
-        rowHtml += '<div class="weather-day-block weather-day-empty"' + wsAttrEmpty + ' style="visibility:hidden;"></div>';
+        rowHtml += '<div class="weather-day-block weather-day-empty"' + wsAttrEmpty + ' data-wx-date="' + dateStr + '" style="visibility:hidden;"></div>';
         continue;
       }
 
@@ -1256,7 +1302,7 @@ async function _wxAddCityRows(container, allChits, savedLocations, forecastDates
       var fIdx = forecast.time ? forecast.time.indexOf(dateStr) : -1;
       if (fIdx < 0) {
         var wsAttrMiss = weekStartIndices[dd] ? ' data-wx-week-start="1"' : '';
-        rowHtml += '<div class="weather-day-block weather-day-empty"' + wsAttrMiss + ' style="visibility:hidden;"></div>';
+        rowHtml += '<div class="weather-day-block weather-day-empty"' + wsAttrMiss + ' data-wx-date="' + dateStr + '" style="visibility:hidden;"></div>';
         continue;
       }
 

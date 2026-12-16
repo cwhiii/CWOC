@@ -40,6 +40,8 @@ When you tap the FAB to create a new chit from a C CAPTN view, the [editor](/edi
 - If you come from a non-C CAPTN view (Settings, People, Maps, etc.), the Calendar mapping is used as the default
 - This behavior is consistent across web desktop, mobile web, and the Android app
 
+## Repeat
+The **Repeat** checkbox appears under every date mode except None, including **Point in Time**. See [Recurrence](/frontend/html/help.html#recurrence) for patterns, the day circles used for weekly custom repeats, and how reminders fire for each occurrence. Email chits cannot repeat.
 ## Timezone Picker
 
 The Dates & Times zone includes a **Set timezone** link for anchoring a chit to a specific IANA timezone. This keeps the common case (floating chits) uncluttered while giving you quick access when needed.

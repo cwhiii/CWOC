@@ -281,6 +281,72 @@ function _sharedFetchData() {
   }).catch(function(e) { console.error('[Alarms] Failed to fetch independent alerts:', e); });
 }
 
+// ── Day-of-week circles (independent alarms + chit repeat) ──────────────────
+// One builder for both: seven circles showing each day's initial, green when on,
+// grey/red when off. Styled by .cwoc-alarm-days / .cwoc-alarm-day in shared-editor.css.
+var CWOC_DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+var CWOC_DAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+
+/** Week start day from settings (0 = Sunday). */
+function cwocWeekStartDay() {
+  var s = window._cwocSettings;
+  return (s && s.week_start_day !== undefined) ? (parseInt(s.week_start_day) || 0) : 0;
+}
+
+/** Reorder existing day circles so the week starts on the configured day. */
+function cwocOrderDayPills(container) {
+  if (!container) return;
+  var wsd = cwocWeekStartDay();
+  for (var d = 0; d < 7; d++) {
+    var pill = container.querySelector('.cwoc-alarm-day[data-day-index="' + ((wsd + d) % 7) + '"]');
+    if (pill) container.appendChild(pill);
+  }
+}
+
+/** Re-sync each circle's on/off look from its checkbox (after setting .checked in code). */
+function cwocSyncDayPills(container) {
+  if (!container) return;
+  container.querySelectorAll('.cwoc-alarm-day').forEach(function(pill) {
+    var cb = pill.querySelector('.cwoc-alarm-day-cb');
+    pill.classList.toggle('cwoc-alarm-day-on', !!(cb && cb.checked));
+  });
+}
+
+/**
+ * Fill a container with the seven day circles.
+ * opts.values   - 7 checkbox values in Sunday-first order (e.g. CWOC_DAY_NAMES or CWOC_DAY_CODES)
+ * opts.selected - values that start checked
+ * opts.onChange - function(value, checked, checkbox) called when a circle is toggled
+ */
+function cwocFillDayPills(container, opts) {
+  container.classList.add("cwoc-alarm-days");
+  container.innerHTML = "";
+  var selected = opts.selected || [];
+  for (var i = 0; i < 7; i++) {
+    // Day pill: the checkbox is visually hidden (still focusable); clicking the pill toggles it.
+    var lbl = document.createElement("label");
+    lbl.className = "cwoc-alarm-day";
+    lbl.dataset.dayIndex = String(i);
+    var cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.className = "cwoc-alarm-day-cb";
+    cb.value = opts.values[i];
+    cb.checked = selected.indexOf(opts.values[i]) !== -1;
+    lbl.classList.toggle("cwoc-alarm-day-on", cb.checked);
+    (function(checkbox, pill) {
+      checkbox.addEventListener("change", function() {
+        pill.classList.toggle("cwoc-alarm-day-on", checkbox.checked);
+        if (opts.onChange) opts.onChange(checkbox.value, checkbox.checked, checkbox);
+      });
+    })(cb, lbl);
+    lbl.title = CWOC_DAY_NAMES[i]; // full name on hover; the circle shows the initial
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(CWOC_DAY_NAMES[i].charAt(0)));
+    container.appendChild(lbl);
+  }
+  cwocOrderDayPills(container);
+}
+
 // ── Per-alert sound button (alarm card, timer card, notification row, quick alerts) ──
 /**
  * A 🔊 button plus a hidden panel holding the shared sound picker. The button
@@ -573,38 +639,21 @@ function cwocBuildAlarmCard(opts) {
   var daysRow = document.createElement("div");
   daysRow.className = "cwoc-alarm-days";
   if (!alarm.enabled) daysRow.style.opacity = "0.45";
-  var allDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  var wsd = (window._cwocSettings && window._cwocSettings.week_start_day !== undefined) ? parseInt(window._cwocSettings.week_start_day) || 0 : 0;
-  for (var d = 0; d < 7; d++) {
-    var day = allDays[(wsd + d) % 7];
-    // Day pill: green/black when on, grey/red when off. The checkbox is
-    // visually hidden (still focusable); clicking the pill toggles it.
-    var lbl = document.createElement("label");
-    lbl.className = "cwoc-alarm-day";
-    var cb = document.createElement("input");
-    cb.type = "checkbox";
-    cb.className = "cwoc-alarm-day-cb";
-    cb.value = day;
-    cb.checked = (alarm.days || []).indexOf(day) !== -1;
-    lbl.classList.toggle("cwoc-alarm-day-on", cb.checked);
-    (function(dayVal, checkbox, pill) {
-      checkbox.addEventListener("change", function() {
-        pill.classList.toggle("cwoc-alarm-day-on", checkbox.checked);
-        var days = (alarm.days || []).slice();
-        if (checkbox.checked) { if (days.indexOf(dayVal) === -1) days.push(dayVal); }
-        else { var i = days.indexOf(dayVal); if (i !== -1) days.splice(i, 1); }
-        // A repeating alarm can't be ephemeral: clear it before the save below.
-        // Removing the last day does NOT turn it back on; the user may click 🗑.
-        if (days.length > 0 && alarm.ephemeral) alarm.ephemeral = false;
-        if (opts.onDaysChange) opts.onDaysChange(days);
-        refreshEphBtn(days);
-      });
-    })(day, cb, lbl);
-    lbl.title = day; // full name on hover; the circle shows the initial
-    lbl.appendChild(cb);
-    lbl.appendChild(document.createTextNode(day.charAt(0)));
-    daysRow.appendChild(lbl);
-  }
+  // Day circles come from the shared day-pill builder (also used by chit repeat)
+  cwocFillDayPills(daysRow, {
+    values: CWOC_DAY_NAMES,
+    selected: alarm.days || [],
+    onChange: function(dayVal, checked) {
+      var days = (alarm.days || []).slice();
+      if (checked) { if (days.indexOf(dayVal) === -1) days.push(dayVal); }
+      else { var i = days.indexOf(dayVal); if (i !== -1) days.splice(i, 1); }
+      // A repeating alarm can't be ephemeral: clear it before the save below.
+      // Removing the last day does NOT turn it back on; the user may click 🗑.
+      if (days.length > 0 && alarm.ephemeral) alarm.ephemeral = false;
+      if (opts.onDaysChange) opts.onDaysChange(days);
+      refreshEphBtn(days);
+    }
+  });
   wrap.appendChild(daysRow);
 
   if (soundToggle) wrap.appendChild(soundToggle.panel);

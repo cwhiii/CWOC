@@ -230,6 +230,9 @@ from src.backend.migrations import (
     migrate_tags_to_id_system,
     migrate_seed_extended_colors,
     migrate_add_badges_table,
+    migrate_purge_false_positive_badges,
+    migrate_add_badge_event_date,
+    migrate_unarchive_badges,
     migrate_add_location_vault_toggle,
     migrate_add_multiple_locations,
     migrate_add_settings_modified_datetime,
@@ -350,6 +353,12 @@ run_once(migrate_backup_config)
 migrate_tags_to_id_system()
 run_once(migrate_seed_extended_colors)
 run_once(migrate_add_badges_table)
+run_once(migrate_add_badge_event_date)
+run_once(migrate_purge_false_positive_badges)
+run_once(migrate_purge_false_positive_badges, name="migrate_purge_false_positive_badges_v2")
+run_once(migrate_purge_false_positive_badges, name="migrate_purge_false_positive_badges_v3")  # after billing-email exclusion
+run_once(migrate_purge_false_positive_badges, name="migrate_purge_false_positive_badges_v4")  # backfill event_date
+run_once(migrate_unarchive_badges)  # finished badges show in Complete instead of being hidden
 run_once(migrate_add_location_vault_toggle)
 run_once(migrate_add_multiple_locations)
 run_once(migrate_add_settings_modified_datetime)

@@ -638,15 +638,17 @@ private fun CwocApp(
                             )
                         },
                         onNavigate = { screen ->
-                            android.util.Log.d("PERF", "[NAV] *** Tab navigate START → ${screen.route} (from sidebar) ***")
-                            navController.navigate(screen.route) {
+                            // AuditLog's route is a pattern with placeholders; resolve it before navigating
+                            val targetRoute = if (screen == Screen.AuditLog) Screen.AuditLog.createRoute() else screen.route
+                            android.util.Log.d("PERF", "[NAV] *** Tab navigate START → $targetRoute (from sidebar) ***")
+                            navController.navigate(targetRoute) {
                                 popUpTo(navController.graph.startDestinationId) {
                                     saveState = true
                                 }
                                 launchSingleTop = true
                                 restoreState = true
                             }
-                            android.util.Log.d("PERF", "[NAV] navController.navigate() returned for ${screen.route}")
+                            android.util.Log.d("PERF", "[NAV] navController.navigate() returned for $targetRoute")
                         },
                         onNewChit = {
                             navController.navigate(Screen.Editor.createRoute(Screen.Editor.NEW_CHIT_ID))
@@ -677,6 +679,7 @@ private fun CwocApp(
                         onIndicatorsRangeChange = { sidebarStateViewModel.setIndicatorsRange(it) },
                         onIndicatorsModeChange = { sidebarStateViewModel.setIndicatorsMode(it) },
                         onClockClick = { showClockDialog = true },
+                        onWeatherClick = { navController.navigate(Screen.Weather.route) },
                         onWeatherLongPress = { showWeatherDialog = true },
                         onCalculatorClick = { showCalculatorSheet = true },
                         onReferenceClick = { showReferenceDialog = true },

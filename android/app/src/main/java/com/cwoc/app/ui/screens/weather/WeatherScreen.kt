@@ -75,6 +75,7 @@ fun WeatherScreen(
     val rowOrder by viewModel.rowOrder.collectAsState()
     val chits by viewModel.chits.collectAsState()
     val cityForecasts by viewModel.cityForecasts.collectAsState()
+    val defaultLocationName by viewModel.defaultLocationName.collectAsState()
 
     Scaffold(
         topBar = {
@@ -134,11 +135,8 @@ fun WeatherScreen(
                     WeatherEmptyState()
                 }
                 else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                    ) {
+                    // The table owns its vertical scroll so the date header stays pinned.
+                    Column(modifier = Modifier.fillMaxSize()) {
                         WeatherHorizontalTable(
                             forecasts = forecasts,
                             cityForecasts = cityForecasts,
@@ -146,6 +144,7 @@ fun WeatherScreen(
                             period = period,
                             periodOffset = periodOffset,
                             weekStartDay = weekStartDay,
+                            defaultLocationName = defaultLocationName,
                             tempUnit = tempUnit,
                             precipUnit = precipUnit,
                             rowOrder = rowOrder,

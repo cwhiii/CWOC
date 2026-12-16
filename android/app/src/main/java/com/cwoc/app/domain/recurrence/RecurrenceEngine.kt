@@ -1,5 +1,6 @@
 package com.cwoc.app.domain.recurrence
 
+import com.google.gson.annotations.SerializedName
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -38,13 +39,20 @@ data class RecurrenceInstance(
  */
 data class RecurrenceException(
     val date: String,           // YYYY-MM-DD
+    // The server stores exceptions with snake_case keys (broken_off, start_datetime, ...)
+    @SerializedName(value = "brokenOff", alternate = ["broken_off"])
     val brokenOff: Boolean = false,
     val completed: Boolean = false,
     val title: String? = null,
     val note: String? = null,
+    @SerializedName(value = "startDatetime", alternate = ["start_datetime"])
     val startDatetime: String? = null,
+    @SerializedName(value = "endDatetime", alternate = ["end_datetime"])
     val endDatetime: String? = null,
+    @SerializedName(value = "dueDatetime", alternate = ["due_datetime"])
     val dueDatetime: String? = null,
+    @SerializedName(value = "pointInTime", alternate = ["point_in_time"])
+    val pointInTime: String? = null,
     val location: String? = null
 )
 

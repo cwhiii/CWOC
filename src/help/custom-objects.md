@@ -9,7 +9,7 @@ The Custom Objects registry is a generic system for defining trackable data enti
 
 ## Custom Objects Editor
 
-Access via the navigation menu (🧊 Objects). The editor page lets you browse, create, edit, and manage all custom objects.
+Access via [Settings → Tools → Custom Objects](/frontend/html/settings.html#kiosk) (Administration tab). The editor page lets you browse, create, edit, and manage all custom objects.
 
 - **Filter bar** — Filter by type (dropdown) or search by name
 - **Object list** — Grouped by type, each row shows the object name, zone assignment badges, and action buttons

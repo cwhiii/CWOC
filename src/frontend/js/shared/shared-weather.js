@@ -211,12 +211,11 @@ async function getWeatherForLocation(address, options) {
       data.daily.weathercode = data.daily.weather_code;
     }
 
-    // Also update the shared cache (for today only)
-    if (!targetDate) {
-      var key = address.toLowerCase().trim();
-      window._weatherForecastCache[key] = { daily: data.daily, lat: geo.lat, lon: geo.lon, ts: Date.now() };
-      _saveWeatherCacheToLS();
-    }
+    // Do NOT write this 1-day response into the shared cache: the cache holds
+    // 16-day forecasts (used by the weather page) and a 1-day entry would
+    // replace them, leaving the weather page with a single date column.
+    // Refresh the full 16-day entry in the background instead.
+    if (!targetDate) fetchAndCacheWeather(address);
 
     return _buildWeatherResult(data.daily);
   } catch (e) {

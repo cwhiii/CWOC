@@ -157,10 +157,11 @@ fun AdminSettingsTab(
         // Section: Kiosk (Task 30.1)
         // Validates: Requirements 23.1, 23.2, 23.3, 23.4, 23.5
         // ============================================================
-        KioskSection(
+        ToolsSection(
             settingsState = settingsState,
             onUpdateSetting = onUpdateSetting,
-            onNavigateToKiosk = onNavigateToKiosk
+            onNavigateToKiosk = onNavigateToKiosk,
+            onNavigateToCustomObjects = onNavigateToCustomObjects
         )
 
         HorizontalDivider(color = Color(0xFF8B5A2B), thickness = 1.dp)
@@ -287,8 +288,7 @@ fun AdminSettingsTab(
             settingsState = settingsState,
             onUpdateSetting = onUpdateSetting,
             onNavigateToAuditLog = onNavigateToAuditLog,
-            onNavigateToTrash = onNavigateToTrash,
-            onNavigateToCustomObjects = onNavigateToCustomObjects
+            onNavigateToTrash = onNavigateToTrash
         )
 
         HorizontalDivider(color = Color(0xFF8B5A2B), thickness = 1.dp)
@@ -561,10 +561,11 @@ private fun AdministrationSection(
  * Persists kiosk tag selection via the kiosk_selected_tags setting key (JSON array of tag names).
  */
 @Composable
-private fun KioskSection(
+private fun ToolsSection(
     settingsState: SettingsFormState,
     onUpdateSetting: (key: String, value: String) -> Unit,
-    onNavigateToKiosk: (selectedTags: List<String>) -> Unit
+    onNavigateToKiosk: (selectedTags: List<String>) -> Unit,
+    onNavigateToCustomObjects: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -587,7 +588,7 @@ private fun KioskSection(
     }
 
     CollapsibleSection(
-        title = "🖥️ Kiosk",
+        title = "🛠 Tools",
         sectionId = "admin_kiosk",
         defaultExpanded = false
     ) {
@@ -595,6 +596,19 @@ private fun KioskSection(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Custom Objects (moved here from the sidebar and Data Management)
+            CwocSectionHeading(text = "Custom Objects")
+            Button(
+                onClick = onNavigateToCustomObjects,
+                modifier = Modifier.fillMaxWidth(),
+                colors = CwocButtonDefaults.outsetColors(),
+                border = CwocButtonDefaults.outsetBorder,
+                shape = CwocButtonDefaults.outsetShape
+            ) {
+                Text("🧩 Custom Objects")
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            CwocSectionHeading(text = "Kiosk")
             // Hint about parent/child tag behavior
             Text(
                 text = "Selecting a parent tag automatically includes all child tags in the kiosk display. Checking a parent here does not auto-check children — the kiosk handles inclusion.",
@@ -789,8 +803,7 @@ private fun DataManagementSection(
     settingsState: SettingsFormState,
     onUpdateSetting: (key: String, value: String) -> Unit,
     onNavigateToAuditLog: () -> Unit,
-    onNavigateToTrash: () -> Unit,
-    onNavigateToCustomObjects: () -> Unit
+    onNavigateToTrash: () -> Unit
 ) {
     var showExportDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -872,15 +885,6 @@ private fun DataManagementSection(
                     shape = CwocButtonDefaults.outsetShape
                 ) {
                     Text("🗑️ Trash")
-                }
-                OutlinedButton(
-                    onClick = onNavigateToCustomObjects,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CwocButtonDefaults.outsetColors(),
-                    border = CwocButtonDefaults.outsetBorder,
-                    shape = CwocButtonDefaults.outsetShape
-                ) {
-                    Text("🧩 Custom Objects")
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))

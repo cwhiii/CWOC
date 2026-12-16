@@ -2,6 +2,8 @@
 
 - [Supported Patterns](#supported-patterns)
 - [Recurrence Options](#recurrence-options)
+- [Repeating a Point in Time](#repeating-a-point-in-time)
+- [Reminders and Alerts on Repeating Chits](#reminders-and-alerts-on-repeating-chits)
 - [How It Works](#how-it-works)
 - [Timezones & Recurrence](#timezones--recurrence)
 
@@ -11,7 +13,7 @@ Chits can repeat on a schedule. Enable recurrence in the Dates & Times zone of t
 ## Supported Patterns
 
 - **Daily** — Every N days
-- **Weekly** — Every N weeks on specific days (Mon, Tue, etc.)
+- **Weekly** — Every N weeks on specific days. Choose **Custom…**, set the unit to weeks, and tap the day circles (the same green-when-on, grey-when-off circles used by [independent alarms](/frontend/html/help.html#editor), starting on the week start day from [Settings → General](/frontend/html/settings.html#general))
 - **Monthly** — Every N months on a specific day of the month or day of the week (e.g., "2nd Tuesday")
 - **Yearly** — Every N years on a specific date
 
@@ -21,6 +23,10 @@ Chits can repeat on a schedule. Enable recurrence in the Dates & Times zone of t
 - **End condition** — Never, after N occurrences, or until a specific date
 - **Exceptions** — Skip specific dates without breaking the pattern
 
+## Repeating a Point in Time
+A **Point in Time** chit (a single moment, with no start, end or due date) can repeat like any other date mode. Check **Repeat** under the Point in Time date and pick Daily, Weekly, Monthly, Yearly or Custom. Each occurrence appears on the [calendar](/frontend/html/help.html#calendar) as a single moment, and dragging one asks whether to move this occurrence, the whole series, or all following. Individual occurrences can be changed or broken off, as with other repeating chits. Because a point in time has no status, an occurrence cannot be marked complete. Email chits use their point in time as the received date and cannot repeat. This works on web, mobile web and the [Android app](/frontend/html/help.html#install-app).
+## Reminders and Alerts on Repeating Chits
+Notifications on a repeating chit (**At**, **Before** or **After** the start, end, due or point in time) fire for **every** occurrence, not just the first. Broken-off occurrences are skipped, and completed occurrences are skipped when the notification is set to "only if undone". The server sends push and ntfy alerts for the next 35 days of occurrences (hourly and minutely series: the next two days), and the Android app queues the next upcoming occurrence and re-queues it each time one rings. Habits keep their own cycle reminders.
 ## How It Works
 
 Recurring chits expand into virtual instances on the calendar. Each instance can be individually edited (creating an exception) or the series can be edited as a whole. Completing a recurring task advances it to the next occurrence.

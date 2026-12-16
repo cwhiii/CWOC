@@ -376,11 +376,19 @@ function _omniDeduplicateChits(filteredChits) {
     // Pre-seed with habit IDs so they don't get double-processed
     habitChits.forEach(function(c) { _seenChitIds.add(c.id); });
 
+    // Repeating chits (Point in Time included) expand into instances so today's occurrence shows
+    var _omniCandidates = [];
     filteredChits.forEach(function(chit) {
+        if (!chit.habit && chit.recurrence_rule && chit.recurrence_rule.freq && typeof expandRecurrence === 'function') {
+            _omniCandidates = _omniCandidates.concat(expandRecurrence(chit, today, weekEnd));
+        } else {
+            _omniCandidates.push(chit);
+        }
+    });
+    _omniCandidates.forEach(function(chit) {
         if (placedIds.has(chit.id)) return;
         if (chit.habit) return;
         if (chit.status === 'Complete') return;
-        if (chit.point_in_time && !chit.start_datetime && !chit.due_datetime) return;
         if (chit.email_message_id || chit.email_status) return;
 
         // Skip virtual recurrence instances not matching today
@@ -420,6 +428,16 @@ function _omniDeduplicateChits(filteredChits) {
         var hasDue = !!chit.due_datetime;
         var isTask = !!(chit.status && chit.status !== '');
 
+        // Point in Time today → Chrono Anchored (a single moment, shown as a 30-minute block like the calendar).
+        // Reminder chits were already placed in Reminders (step 0).
+        if (chit.point_in_time && !hasStart && !hasDue) {
+            var pitStart = new Date(chit.point_in_time);
+            if (isNaN(pitStart.getTime()) || pitStart < today || pitStart > todayEnd) return;
+            var pitEnd = new Date(pitStart.getTime() + 1800000);
+            result.chrono.push({ type: 'event', chit: chit, start: pitStart, end: pitEnd, isPast: pitEnd <= now });
+            placedIds.add(chit.id);
+            return;
+        }
         // All-day events today → On Deck
         if (isAllDay && hasStart) {
             var startDate = chit.start_datetime_obj || new Date(chit.start_datetime);

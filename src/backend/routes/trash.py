@@ -68,28 +68,27 @@ def get_trash(request: Request):
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
+        # List view only: select just the columns the trash page shows. SELECT * pulled
+        # email bodies, HTML and attachments for every deleted chit, which made this
+        # endpoint very slow. The note is truncated since the page shows a preview.
+        columns = (
+            "id, title, substr(note, 1, 500) AS note, status, priority, severity, "
+            "due_datetime, start_datetime, tags, modified_datetime, owner_id, "
+            "email_message_id, email_status"
+        )
         if _is_admin(conn, user_id):
             cursor.execute(
-                "SELECT * FROM chits WHERE deleted = 1 ORDER BY modified_datetime DESC"
+                f"SELECT {columns} FROM chits WHERE deleted = 1 ORDER BY modified_datetime DESC"
             )
         else:
             cursor.execute(
-                "SELECT * FROM chits WHERE deleted = 1 AND owner_id = ? ORDER BY modified_datetime DESC",
+                f"SELECT {columns} FROM chits WHERE deleted = 1 AND owner_id = ? ORDER BY modified_datetime DESC",
                 (user_id,),
             )
-
         trash = []
         for row in cursor.fetchall():
             chit = dict(row)
             chit["tags"] = deserialize_json_field(chit["tags"])
-            chit["checklist"] = deserialize_json_field(chit["checklist"])
-            chit["people"] = deserialize_json_field(chit["people"])
-            chit["child_chits"] = deserialize_json_field(chit.get("child_chits"))
-            chit["is_project_master"] = bool(chit.get("is_project_master"))
-            chit["all_day"] = bool(chit.get("all_day"))
-            chit["alerts"] = deserialize_json_field(chit.get("alerts"))
-            chit["recurrence_rule"] = deserialize_json_field(chit.get("recurrence_rule"))
-            chit["recurrence_exceptions"] = deserialize_json_field(chit.get("recurrence_exceptions"))
             trash.append(chit)
         return trash
     except Exception as e:

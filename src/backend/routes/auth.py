@@ -254,6 +254,8 @@ def _user_profile_dict(row, is_self=None):
         "email": system_email,
         "is_admin": bool(_get("is_admin")),
         "image_url": _get("image_url"),
+        # Legacy alias: web and Android clients read profile_image_url for the header avatar
+        "profile_image_url": _get("image_url"),
         "created_datetime": _get("created_datetime"),
         "phones": deserialize_json_field(_get("phones")),
         "emails": emails_list,
@@ -722,6 +724,8 @@ def list_switchable_users(request: Request):
                 "display_name": row["display_name"],
                 "emails": deserialize_json_field(row["emails"] if "emails" in row.keys() else None),
                 "image_url": row["image_url"] if "image_url" in row.keys() else None,
+                # Legacy alias: clients read profile_image_url for avatars
+                "profile_image_url": row["image_url"] if "image_url" in row.keys() else None,
                 "color": row["color"] if "color" in row.keys() else None,
             }
             for row in rows

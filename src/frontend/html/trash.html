@@ -26,6 +26,30 @@
         .action-cell { display: flex; gap: 6px; align-items: center; }
         .bulk-actions { display: flex; gap: 8px; margin-left: auto; }
         .selected-count { font-size: 0.85em; opacity: 0.8; }
+        #trash-table-wrap { width: 100%; overflow: hidden; }
+        /* Fixed layout so the table always fits the panel; long text wraps instead of overflowing.
+           Status / Priority / Severity are hidden at all widths. */
+        .trash-table { display: table; width: 100%; table-layout: fixed; overflow: visible; }
+        .trash-table .col-sps { display: none; }
+        .trash-table th, .trash-table td { padding: 6px 4px; white-space: normal; overflow-wrap: anywhere; }
+        .trash-table .col-check { width: 30px; }
+        .trash-table .col-title, .trash-table .col-note, .trash-table .col-tags { max-width: none; white-space: normal; overflow: hidden; text-overflow: clip; }
+        .trash-table .col-date { width: 90px; }
+        .trash-table .col-deleted { width: 110px; }
+        .trash-table .col-owner { width: 90px; }
+        .trash-table .col-actions { width: 210px; white-space: normal; }
+        /* Two equal-width columns so Restore and Delete match */
+        .trash-table .action-cell { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        /* Compact buttons sized to fit inside the cell (border-box so padding doesn't push past the column) */
+        .trash-table .action-cell .cwoc-btn { box-sizing: border-box; width: 100%; min-width: 0; height: auto; padding: 5px 6px; font-size: 14px; justify-content: center; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        @media (max-width: 900px) {
+            .trash-table .col-actions { width: 92px; }
+            .trash-table .btn-label { display: none; }
+            .trash-table th, .trash-table td { font-size: 0.9em; }
+        }
+        @media (max-width: 600px) {
+            .trash-table .col-note, .trash-table .col-tags { display: none; }
+        }
     </style>
 </head>
 <body data-page-title="Deleted Chits" data-page-icon="🗑️" data-show-nav="trash">
@@ -89,7 +113,7 @@
             var filterType = urlParams.get('filter');
             try {
                 const resp = await fetch('/api/trash');
-                if (!resp.ok) { wrap.innerHTML = '<p style="color:#a33;">Failed to load.</p>'; return; }
+                if (!resp.ok) { const body = await resp.text(); console.error('[Trash] Failed to load /api/trash: status=' + resp.status + ' body=' + body); wrap.innerHTML = '<p style="color:#a33;">Failed to load.</p>'; return; }
                 trashData = await resp.json();
                 // Apply filter if specified
                 if (filterType === 'email') {
@@ -100,14 +124,14 @@
                 }
                 if (trashData.length === 0) { wrap.innerHTML = '<div class="cwoc-empty">Trash is empty.</div>'; return; }
                 renderTable(wrap, trashData);
-            } catch (e) { wrap.innerHTML = '<p style="color:#a33;">Error loading trash.</p>'; }
+            } catch (e) { console.error('[Trash] Error loading trash:', e.message, e.stack); wrap.innerHTML = '<p style="color:#a33;">Error loading trash.</p>'; }
         }
         function renderTable(wrap, trash) {
-            const table = document.createElement('table'); table.className = 'cwoc-table';
+            const table = document.createElement('table'); table.className = 'cwoc-table trash-table';
             const thead = document.createElement('thead');
             var headerHtml = '<tr><th class="col-check"><input type="checkbox" id="select-all" onchange="toggleSelectAll()" title="Select All" /></th><th>Title</th>';
-            if (_trashIsAdmin) headerHtml += '<th>Owner</th>';
-            headerHtml += '<th>Status</th><th>Priority</th><th>Severity</th><th>Due / Start</th><th>Tags</th><th>Note</th><th>Deleted</th><th class="col-actions">Actions</th></tr>';
+            if (_trashIsAdmin) headerHtml += '<th class="col-owner">Owner</th>';
+            headerHtml += '<th class="col-sps">Status</th><th class="col-sps">Priority</th><th class="col-sps">Severity</th><th class="col-date">Due / Start</th><th class="col-tags">Tags</th><th class="col-note">Note</th><th class="col-deleted">Deleted</th><th class="col-actions">Actions</th></tr>';
             thead.innerHTML = headerHtml;
             table.appendChild(thead);
             const tbody = document.createElement('tbody'), SYS = ['Calendar','Checklists','Alarms','Projects','Tasks','Notes'];
@@ -116,17 +140,17 @@
                 let td = document.createElement('td'); td.className = 'col-check'; const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'row-check'; cb.checked = selectedIds.has(chit.id); cb.onchange = () => toggleRow(chit.id); td.appendChild(cb); tr.appendChild(td);
                 td = document.createElement('td'); td.className = 'col-title'; td.textContent = chit.title || '(Untitled)'; td.title = chit.title || ''; tr.appendChild(td);
                 if (_trashIsAdmin) { td = document.createElement('td'); td.textContent = chit.owner_display_name || chit.owner_username || '—'; td.title = chit.owner_username || ''; tr.appendChild(td); }
-                td = document.createElement('td'); td.textContent = chit.status || '—'; tr.appendChild(td);
-                td = document.createElement('td'); td.textContent = chit.priority || '—'; tr.appendChild(td);
-                td = document.createElement('td'); td.textContent = chit.severity || '—'; tr.appendChild(td);
+                td = document.createElement('td'); td.className = 'col-sps'; td.textContent = chit.status || '—'; tr.appendChild(td);
+                td = document.createElement('td'); td.className = 'col-sps'; td.textContent = chit.priority || '—'; tr.appendChild(td);
+                td = document.createElement('td'); td.className = 'col-sps'; td.textContent = chit.severity || '—'; tr.appendChild(td);
                 td = document.createElement('td'); td.textContent = fmtDate(chit.due_datetime || chit.start_datetime); tr.appendChild(td);
                 td = document.createElement('td'); td.className = 'col-tags'; const tags = (chit.tags||[]).filter(t => !SYS.includes(t));
                 if (tags.length > 0) tags.forEach(t => { const c = document.createElement('span'); c.className = 'cwoc-tag-chip'; c.textContent = t.split('/').pop(); td.appendChild(c); }); else td.textContent = '—'; td.title = tags.join(', '); tr.appendChild(td);
                 td = document.createElement('td'); td.className = 'col-note'; td.textContent = chit.note ? chit.note.slice(0,80)+(chit.note.length>80?'…':'') : '—'; td.title = chit.note||''; tr.appendChild(td);
                 td = document.createElement('td'); td.textContent = fmtDateTime(chit.modified_datetime); tr.appendChild(td);
                 td = document.createElement('td'); td.className = 'col-actions'; const ad = document.createElement('div'); ad.className = 'action-cell';
-                const rb = document.createElement('button'); rb.className = 'cwoc-btn restore'; rb.innerHTML = '<i class="fas fa-undo"></i> Restore'; rb.onclick = async () => { await fetch(`/api/trash/${chit.id}/restore`,{method:'POST'}); loadTrash(); };
-                const pb = document.createElement('button'); pb.className = 'cwoc-btn danger'; pb.innerHTML = '<i class="fas fa-trash-alt"></i> Delete'; pb.onclick = async () => { if (confirm('Permanently delete?')) { await fetch(`/api/trash/${chit.id}/purge`,{method:'DELETE'}); loadTrash(); } };
+                const rb = document.createElement('button'); rb.className = 'cwoc-btn restore'; rb.innerHTML = '<i class="fas fa-undo"></i><span class="btn-label"> Restore</span>'; rb.onclick = async () => { await fetch(`/api/trash/${chit.id}/restore`,{method:'POST'}); loadTrash(); };
+                const pb = document.createElement('button'); pb.className = 'cwoc-btn danger'; pb.innerHTML = '<i class="fas fa-trash-alt"></i><span class="btn-label"> Delete</span>'; pb.onclick = async () => { if (confirm('Permanently delete?')) { await fetch(`/api/trash/${chit.id}/purge`,{method:'DELETE'}); loadTrash(); } };
                 ad.appendChild(rb); ad.appendChild(pb); td.appendChild(ad); tr.appendChild(td); tbody.appendChild(tr);
             });
             table.appendChild(tbody); wrap.innerHTML = ''; wrap.appendChild(table);

@@ -182,6 +182,9 @@ All migrations run at startup. Each checks if the column/table already exists be
 | `migrate_materialize_parent_tags()` | Register ancestor tags (`one` for `one/two`) for every user's saved tags so parents are editable/deletable; wrapped in `run_once` |
 | `migrate_add_sound_library()` | Create `sounds` table (id TEXT PK, owner_id, name, kind 'upload'/'ringtone', stored_name, mime, size_bytes, uri, created/modified datetimes) with an owner index, and add `settings.sound_settings` (TEXT JSON). Idempotent; wrapped in `run_once` |
 | `migrate_add_badges_table()` | Create `badges` table with columns: id (TEXT PK), chit_id (TEXT NOT NULL), category (TEXT NOT NULL), provider_name (TEXT NOT NULL), code (TEXT NOT NULL), url (TEXT NOT NULL), icon (TEXT), label (TEXT NOT NULL), status (TEXT NOT NULL DEFAULT 'active'), detected_at (TEXT NOT NULL), last_updated_at (TEXT NOT NULL), completed_at (TEXT), last_email_subject (TEXT), UNIQUE(provider_name, code). Creates indexes on status, category, and (provider_name, code). Adds `badges_completed_window` (TEXT DEFAULT '3') column to settings table. Fully idempotent |
+| `migrate_add_badge_event_date()` | Add `event_date` (TEXT) column to badges. Idempotent |
+| `migrate_unarchive_badges()` | One-time: sets `archived` badges back to `completed` (completed_at kept, else event_date, else last_updated_at + 30d) so they show in the Complete section |
+| `migrate_purge_false_positive_badges()` | Run via run_once four times (v1, `_v2` after the label tightening, `_v3` after the billing-email exclusion, `_v4` to backfill `event_date`): re-runs `detect_badges` on each badge's source chit, deletes badges that no longer match or whose chit is gone, resets kept badges' `last_updated_at` to the email's sent time, and backfills `event_date` |
 
 ### 1.6 `src/backend/serializers.py` — vCard & CSV
 
@@ -249,6 +252,9 @@ All migrations run at startup. Each checks if the column/table already exists be
 | `_localize_wall_clock(wall_clock_naive, tz_name)` | Localize a naive wall-clock datetime in the given timezone. Handles DST gaps (advance to first valid minute) and ambiguity (fold=0) |
 | `_advance_wall_clock(base_naive, freq, interval, occurrence_index)` | Advance a naive datetime by the given frequency and interval for daily+ recurrences. Preserves wall-clock time across DST transitions |
 | `expand_occurrence_tz_aware(base_dt, tz_name, freq, interval, occurrence_index)` | Expand a single recurrence occurrence in the given timezone. Daily+: preserves wall-clock time. Sub-daily (HOURLY/MINUTELY): maintains uniform elapsed-time intervals (UTC-based). Handles DST gap/ambiguity |
+| `_parse_naive_dt(value)` | Parse a stored datetime string to a naive wall-clock datetime (or None) |
+| `_iter_recurrence_occurrences(base, rule, lo, hi, cap)` | Yield naive occurrences of a recurrence rule (DAILY/WEEKLY(+byDay)/MONTHLY/YEARLY/HOURLY/MINUTELY, until, count) inside a window |
+| `expand_recurring_chits_for_alerts(chits, now)` | Add one shifted copy per upcoming occurrence of each recurring non-habit chit (start/end/due/point in time moved together, exceptions honored) so the alert push loop fires every occurrence, including Point in Time chits |
 
 ### 1.8 `src/backend/test_audit.py` — Audit Diff Property Tests
 
@@ -533,7 +539,7 @@ All trash endpoints are user-scoped: regular users see/act on only their own del
 
 | Route | Handler | Description |
 |-------|---------|-------------|
-| `GET /api/trash` | `get_trash(request)` | List soft-deleted chits (own only; admins see all) |
+| `GET /api/trash` | `get_trash(request)` | List soft-deleted chits (own only; admins see all). Returns only list columns (id, title, note preview, status, priority, severity, dates, tags, owner_id, email flags), not full rows |
 | `POST /api/trash/{chit_id}/restore` | `restore_chit(chit_id, request)` | Restore a soft-deleted chit (own only; admins can restore any) |
 | `DELETE /api/trash/{chit_id}/purge` | `purge_chit(chit_id, request)` | Permanently delete a chit (own only; admins can purge any). On email chit deletion, cascades cleanup: nulls `nest_thread_id` on any chits referencing the deleted chit |
 
@@ -1483,13 +1489,22 @@ Python port of the smart link detector registry from `shared-smart-links.js`. Sc
 | `_load_smart_actions_config(settings)` | Parse the `smart_actions_config` JSON from settings; returns dict with `disabledCategories`, `disabledDetectors`, `customDetectors` |
 | `detect_badges(chit, settings=None)` | Run all enabled detectors against email text fields (subject + body_text + from) and return list of match dicts with category, provider_name, code, url, icon, label. Deduplicates by (provider_name, code) |
 
+Note: `routes/badges.py` `_complete_finished_badges()` marks active badges completed when their `event_date` passes (completed_at = event_date) or, with no event_date, when their newest email is over `BADGE_KEEP_DAYS` (30, in `badge_integration.py`) old (completed_at = email date + 30d via `_iso_plus_days()`). Nothing is archived; the Complete section window filters by completed_at. `badge_integration._process_matches()` (shared by single and batch ingest) computes the event date via `_badge_event_date()`, skips matches already past the window (`_is_past_keep_window()`), and calls `_upsert_badge(..., email_time)`, which stores the email sent time (`_email_time_utc()`) as `last_updated_at` and `event_date` (newest email wins). Loose detectors in `badge_detectors.py`, `shared-smart-links.js` and `SmartLinkDetector.kt` require a label ("Tracking number", "Confirmation #", "Flight", "Order #") before the code. Billing emails (`_FINANCIAL_EMAIL` / `_smartLinkFinancialEmail` / `financialEmail`) skip the Flight, Hotel, Rental, Event, Restaurant and Transit categories. `badges.js` `_onCompletedWindowChange()` saves via partial `POST /api/settings`; `_renderCategory()` hides empty categories and `_renderAllCategories()` toggles `#badges-all-empty` (app: `BadgesScreen.kt` skips empty categories)
+
+### 1.53b `src/backend/badge_dates.py` — Badge Event Date Extraction
+
+| Name | Description |
+|---|---|
+| `EVENT_DATE_CATEGORIES` | Categories whose badges use a date from the email text (Flight, Hotel, Rental, Event, Restaurant, Transit) |
+| `extract_event_date(text, email_time=None)` | Find dates ("July 12, 2026", "12 Jul", "7/12/26", "2026-07-12"; missing year inferred after the email date) and return the latest one between 2 days before and 400 days after the email, as UTC ISO end-of-day, or None |
+
 ### 1.54 `src/backend/badge_integration.py` — Badge Detection Integration
 
 Hooks badge detection into the email ingestion pipeline. Runs `detect_badges()` against email chit text, UPSERTs matches into the badges table (dedup by provider_name + code), and implements email-based completion for Package badges (delivery keywords).
 
 | Symbol | Description |
 |--------|-------------|
-| `DELIVERY_KEYWORDS` | List of delivery-related keyword strings for Package badge auto-completion |
+| `DELIVERY_KEYWORDS` | List of delivery-related keyword strings for Package badge auto-completion. `_check_delivery_completion()` ignores future/negated phrases ("will be delivered", "not delivered"). Completed/archived badges keep their original `completed_at` on re-sync |
 | `_check_delivery_completion(text)` | Check if email text contains delivery-related keywords (case-insensitive). Returns bool |
 | `_upsert_badge(cursor, chit_id, match, email_subject)` | UPSERT a single badge into the badges table using INSERT ... ON CONFLICT(provider_name, code) DO UPDATE. Handles both standard insert (active) and completion insert (completed) |
 | `process_badges_for_chit(chit_data, owner_id, cursor=None)` | Main entry point — run badge detection on an email chit and UPSERT matches. Only processes email chits. Returns number of badges upserted |
@@ -1682,6 +1697,7 @@ Visual indicator helpers for chit cards and calendar events — alert type detec
 
 Calendar display helpers, drag interactions, multi-day rendering, and pinch zoom.
 
+| `_putChitAfterDrag(chit)` | PUT the full chit after a drag changed its dates (backend PUT replaces every field, so partial payloads blank the chit); used by timed, month and all-day drags |
 | Symbol | Description |
 |--------|-------------|
 | `getCalendarDateInfo(chit)` | Normalize a chit's date info for calendar display; returns start, end, isAllDay, isDueOnly, hasDate |
@@ -1885,6 +1901,10 @@ Single source of the web alarm system: sounds, alert modal, dismiss/snooze persi
 | `cwocRestoreTimerState(key)` | Saved state for a fresh page: running → seconds left from the saved end time (cleared if it already ended); paused → time left |
 | `cwocFocusTimerDuration(scope)` | Focus and select a new timer's HH duration input (last match in scope) after + on the independent board and in the chit editor |
 | `cwocOpenAlarmTimePicker(card)` | Focus a new alarm card's time box and open its time picker (after + on the independent board and in the chit editor) |
+| `cwocWeekStartDay()` | Week start day (0 = Sunday) from settings |
+| `cwocFillDayPills(container, opts)` | Fill a container with the seven day-of-week circles (`values`, `selected`, `onChange`); used by independent alarms and the chit editor's custom repeat days |
+| `cwocOrderDayPills(container)` | Reorder existing day circles to start on the week start day |
+| `cwocSyncDayPills(container)` | Re-sync circle on/off look after setting checkbox `.checked` in code |
 | `cwocBuildSoundToggle(category, value, onChange)` | Per-alert 🔊 button (grey = default sound, colored = custom) plus a hidden panel with the shared sound picker; click toggles the panel. Returns `{button, panel}` so cards can place the button in their top row |
 | `cwocBuildAlertSoundRow(category, value, onChange, dimmed)` | `cwocBuildSoundToggle` button + panel in one wrapping row (notification rows, Quick Alert forms) |
 | `_sharedShowAlertModal(opts)` | Show a bold full-screen alert modal with dismiss, snooze, and navigation buttons; `opts.onUserDismiss` runs only on the Dismiss button or ESC; tab-sync dismiss/snooze broadcast |
@@ -2500,7 +2520,7 @@ Omni View rendering, HST bar, section orchestration, email pagination, and filte
 | `displayOmniView(filteredChits)` | Main entry point — builds two-column layout with configurable sections |
 | `_buildOmniSection(sectionConfig, widthClass)` | Builds a section wrapper element with header |
 | `_populateOmniSections(filteredChits, visibleSections)` | Routes chits to section renderers |
-| `_omniDeduplicateChits(filteredChits)` | Categorizes chits into sections with strict deduplication |
+| `_omniDeduplicateChits(filteredChits)` | Categorizes chits into sections with strict deduplication; expands repeating chits and puts today's Point in Time chits in Chrono Anchored |
 | `_renderOmniChrono(contentEl, chronoItems, viSettings)` | Chrono Anchored section renderer |
 | `_buildTimeUntilBadge(startTime, now)` | Creates time-until badge element |
 | `_formatTimeUntil(minutes)` | Formats minutes into readable badge string |
@@ -2643,7 +2663,7 @@ Depends on: `main-timeline-algo.js` (`_tlBuildGraph`, `_tlComputeDepths`, `_tlLa
 | `displayChits()` | Main render dispatcher — filter (including hide-declined RSVP filter), sort, expand recurrence, and render the active view |
 | `_updateTabCounts(filteredChits)` | Update tab labels with counts of displayed chits per tab |
 | `_applyChitDisplayOptions()` | Apply visual options — fade past events and highlight overdue chits |
-| `DOMContentLoaded handler` | Main init — wires up sidebar, hotkeys, mobile UI, weather refresh, resize handler, notification inbox, and PWA install button (`#pwa-install-btn` → `handleInstallClick()` from `pwa-register.js`). Includes mobile swipe on header bar to cycle C CAPTN tabs, and mobile swipe on `#chit-list` to navigate calendar periods (calls `previousPeriod()`/`nextPeriod()`) |
+| `DOMContentLoaded handler` | Main init — wires up sidebar, hotkeys, mobile UI, weather refresh, resize handler, notification inbox, and PWA install button (`#pwa-install-btn` → `handleInstallClick()` from `pwa-register.js`). Includes mobile swipe on header bar to cycle C CAPTN tabs, and mobile swipe on `#chit-list` to navigate calendar periods (calls `previousPeriod()`/`nextPeriod()`). Hotkey handler also maps Left/Right arrows to `previousPeriod()`/`nextPeriod()` and `D` to `goToToday()` on the Calendar tab (logs `[CalArrowNav]` / `[CalTodayNav]`) |
 | `_tryEditorReturnRefresh()` | Editor return optimization — restores chits from sessionStorage snapshot, fetches single edited chit, patches array, invalidates caches, re-renders. Returns true if handled, false if full fetchChits() needed |
 
 #### main.js
@@ -2717,6 +2737,7 @@ Date mode system, recurrence picker, time picker dropdown, and date-clearing hel
 | `_onRecurrenceFreqChange()` | Alias for `onRecurrenceFreqChange()` |
 | `_updateByDayVisibility()` | Alias for `onRecurrenceFreqChange()` |
 | `onRecurrenceToggle()` | Alias for `onRecurrenceChange()` |
+| `_initRecurrenceDayPills()` | Build the custom-repeat day circles in `#recurrenceByDay` with `cwocFillDayPills` |
 | `_buildRecurrenceRule()` | Build a recurrence rule object from the current form state (or null if repeat disabled) |
 | `_loadRecurrenceRule(rule)` | Populate the recurrence UI from a saved recurrence rule object |
 | `_loadSnapSetting()` | Load the time-picker snap interval from user settings |
@@ -3854,6 +3875,8 @@ Weather page: 16-day forecasts for all saved locations rendered as a scrollable 
 | `_wxEsc(str)` | Simple HTML escape (ampersand, angle brackets, quotes) |
 | `_wxInitBlockClick(container)` | Wire day block click → navigate to dashboard Day view via sessionStorage |
 | `_wxDrawWeekLines(container)` | Draw full-height week separator lines (absolute-positioned) |
+| `_wxUpdateWeekLineFade(table)` / `_wxInitWeekLineFade(table)` | Hide week separator lines once they scroll under the sticky location column |
+| `_wxMarkDefaultLocation(locations)` | Flag the default saved location (`_wxDefault`); non-default rows only show chit days |
 | `_wxInitDragDrop(container)` | Wire drag-and-drop row reordering on the weather table |
 | `_wxOnDragStart(e)` | Handle drag start for weather row reordering |
 | `_wxOnDragOver(e)` | Handle drag over for weather row reordering |
@@ -5207,4 +5230,6 @@ shared-auth.js            ← MUST load first (getCurrentUser, isAdmin, waitForA
 | Item | Description |
 |------|-------------|
 | `AlertEphemeralButton(on, locked, onToggle)` (`ui/components/AlertCardControls.kt`) | 🗑 Ephemeral Alarm button (grey off, red on, locked while repeat days are set; long-press shows the explanation) used on the independent alarm card and in the editor's Alerts zone |
+| `AlarmDayCircle(day, selected, onClick)` (`ui/components/AlertCardControls.kt`) | Day-of-week circle (initial letter; green on, grey/red off). Used by the independent alarm card and by the custom repeat days in `DateZone.kt` (`InlineRecurrenceRow`, ordered by the `weekStartDay` setting) |
+| `nextRecurringFireMillis(...)` (`notification/NotificationScheduler.kt`) | Fire time of the next upcoming occurrence of a recurring chit's notification alert (uses `RecurrenceEngine`; honors broken-off/completed exceptions) |
 | Removal | Done by the server when the notification's Dismiss reports `dismissed` (`AlarmReceiver.reportAlertState` → `AlertStateSync.report`); the app picks it up from the `chits_changed` / `standalone_alerts_changed` broadcast |

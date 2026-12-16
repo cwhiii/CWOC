@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
+import com.cwoc.app.ui.components.AlarmDayCircle
 import com.cwoc.app.ui.components.DrumRollerTimePicker
 import com.cwoc.app.ui.components.FlatpickrCalendarPicker
 import com.cwoc.app.ui.components.TimezonePickerModal
@@ -142,7 +143,10 @@ fun DateZone(
     defaultNotifications: String? = null,
     alertsJson: String? = null,
     onAlertsChanged: ((String?) -> Unit)? = null,
-    highlightDueDate: Boolean = false
+    highlightDueDate: Boolean = false,
+    weekStartDay: Int = 0,
+    // Email chits are keyed on pointInTime (received date): they never repeat
+    isEmailChit: Boolean = false
 ) {
     // ─── State ───────────────────────────────────────────────────────────────
     var showTimePicker by remember { mutableStateOf(false) }
@@ -179,9 +183,10 @@ fun DateZone(
     val isTimezoneAnchored = timezone != null
 
     // Compute contextual recurrence labels
-    val activeDate = remember(startDatetime, dueDatetime, currentMode) {
+    val activeDate = remember(startDatetime, dueDatetime, pointInTime, currentMode) {
         when (currentMode) {
             DateMode.DUE -> parseIsoDatetime(dueDatetime)?.toLocalDate()
+            DateMode.POINT_IN_TIME -> parseIsoDatetime(pointInTime)?.toLocalDate()
             else -> parseIsoDatetime(startDatetime)?.toLocalDate()
         }
     }
@@ -624,8 +629,9 @@ fun DateZone(
 
             // ── Repeat Row (inline recurrence) ───────────────────────────────
             // 12.2: Shown when date mode is Start/End, Due, or Perpetual; hidden when habit active
-            // Section 11.1: Hidden when mode is None or Point in Time
-            if (!habitActive && (currentMode == DateMode.START_END || currentMode == DateMode.DUE || currentMode == DateMode.PERPETUAL)) {
+            // Hidden when mode is None. Point in Time can repeat, except email chits.
+            if (!habitActive && (currentMode == DateMode.START_END || currentMode == DateMode.DUE || currentMode == DateMode.PERPETUAL ||
+                    (currentMode == DateMode.POINT_IN_TIME && !isEmailChit))) {
                 Spacer(modifier = Modifier.height(8.dp))
                 InlineRecurrenceRow(
                     recurrenceRule = recurrenceRule,
@@ -633,7 +639,8 @@ fun DateZone(
                     activeDate = activeDate,
                     calendarSnap = calendarSnap,
                     habitActive = habitActive,
-                    onHabitResetPeriodChange = onHabitResetPeriodChange
+                    onHabitResetPeriodChange = onHabitResetPeriodChange,
+                    weekStartDay = weekStartDay
                 )
             }
         }
@@ -1001,17 +1008,17 @@ private enum class CustomRecurrenceUnit(val label: String, val value: String) {
 }
 
 /**
- * Day-of-week options for by-day checkboxes (Su, Mo, Tu, We, Th, Fr, Sa).
- * Order matches the web: Sunday first.
+ * Day-of-week options for the repeat day circles (same AlarmDayCircle as independent alarms).
+ * Declared Sunday first; displayed starting on the week start day setting.
  */
 private enum class RecurrenceDayOption(val label: String, val code: String) {
-    SU("Su", "SU"),
-    MO("Mo", "MO"),
-    TU("Tu", "TU"),
-    WE("We", "WE"),
-    TH("Th", "TH"),
-    FR("Fr", "FR"),
-    SA("Sa", "SA")
+    SU("Sun", "SU"),
+    MO("Mon", "MO"),
+    TU("Tue", "TU"),
+    WE("Wed", "WE"),
+    TH("Thu", "TH"),
+    FR("Fri", "FR"),
+    SA("Sat", "SA")
 }
 
 /**
@@ -1040,7 +1047,8 @@ private fun InlineRecurrenceRow(
     activeDate: LocalDate?,
     calendarSnap: Int,
     habitActive: Boolean = false,
-    onHabitResetPeriodChange: ((String?) -> Unit)? = null
+    onHabitResetPeriodChange: ((String?) -> Unit)? = null,
+    weekStartDay: Int = 0
 ) {
     if (onRecurrenceRuleChanged == null) return
 
@@ -1394,45 +1402,32 @@ private fun InlineRecurrenceRow(
                     // 12.11: By-day checkboxes — shown when custom unit is "weeks" (WEEKLY)
                     // 12.12: Hidden when custom unit is not "weeks"
                     if (parsedRule.freq.uppercase() == "WEEKLY") {
-                        // Container: margin-top 4dp, gap 4dp, flex-wrap
-                        FlowRow(
+                        // Same day circles as independent alarms (AlarmDayCircle), one line,
+                        // starting on the week start day; compact width like the web repeat row
+                        val selectedDays = parsedRule.byDay?.map { it.uppercase() }?.toSet() ?: emptySet()
+                        val orderedDays = (0 until 7).map { i ->
+                            RecurrenceDayOption.entries[(weekStartDay.coerceIn(0, 6) + i) % 7]
+                        }
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .widthIn(max = 260.dp)
                                 .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val selectedDays = parsedRule.byDay?.map { it.uppercase() }?.toSet() ?: emptySet()
-                            RecurrenceDayOption.entries.forEach { day ->
+                            orderedDays.forEach { day ->
                                 val isSelected = day.code in selectedDays
-                                // Each: checkbox + label, font-size 0.85em
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = { checked ->
-                                            val newDays = if (checked) {
-                                                selectedDays + day.code
-                                            } else {
-                                                selectedDays - day.code
-                                            }
-                                            val updated = parsedRule.copy(
-                                                byDay = if (newDays.isEmpty()) null else newDays.toList()
-                                            )
-                                            onRecurrenceRuleChanged(Gson().toJson(updated))
-                                        },
-                                        modifier = Modifier.requiredSize(16.dp),
-                                        colors = CheckboxDefaults.colors(checkedColor = InputBorder)
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text(
-                                        text = day.label,
-                                        fontSize = 13.sp, // 0.85em
-                                        fontFamily = LoraFontFamily,
-                                        color = LabelColor
-                                    )
-                                }
+                                AlarmDayCircle(
+                                    day = day.label,
+                                    selected = isSelected,
+                                    onClick = {
+                                        val newDays = if (isSelected) selectedDays - day.code else selectedDays + day.code
+                                        val updated = parsedRule.copy(
+                                            byDay = if (newDays.isEmpty()) null else newDays.toList()
+                                        )
+                                        onRecurrenceRuleChanged(Gson().toJson(updated))
+                                    }
+                                )
                             }
                         }
                     }

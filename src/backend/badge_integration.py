@@ -12,6 +12,7 @@ Called from:
 """
 
 import logging
+import re
 import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -32,9 +33,89 @@ DELIVERY_KEYWORDS = [
     "was delivered",
 ]
 
+# Every badge is kept until this many days after the date of the thing:
+#   - flights, hotels, rentals, events, restaurants, rides: the latest date
+#     mentioned in the email (check-out, return, event day), see badge_dates.py
+#   - delivered packages: the delivery date
+#   - everything else (undelivered packages, orders, no date found): the
+#     newest email's sent date
+BADGE_KEEP_DAYS = 30
+
+
+def _email_time_utc(chit_data: dict):
+    """Return the email's sent time as a UTC ISO string, or None if unknown.
+
+    Badge ages are based on when the email was sent, not when it was
+    (re)processed, so re-synced or edited old emails don't look new.
+    """
+    raw = chit_data.get("email_date")
+    if not raw:
+        return None
+    try:
+        sent = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    return sent.astimezone(timezone.utc).isoformat()
+
+
+def _is_past_keep_window(reference_time) -> bool:
+    """True if reference_time (UTC ISO) is more than BADGE_KEEP_DAYS ago."""
+    if not reference_time:
+        return False
+    ref = datetime.fromisoformat(reference_time)
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - ref).days >= BADGE_KEEP_DAYS
+
+
+def _badge_event_date(category: str, text: str, email_time):
+    """Date of the thing for dated categories (flight, hotel...), else None."""
+    from src.backend.badge_dates import EVENT_DATE_CATEGORIES, extract_event_date
+    if category not in EVENT_DATE_CATEGORIES:
+        return None
+    return extract_event_date(text, email_time)
+
+
+def _process_matches(cursor, chit_data: dict, matches: list) -> int:
+    """Upsert each detected match for one email chit. Returns count upserted.
+
+    Skips matches whose thing-date (event date, or email date) is already
+    past the keep window, so re-synced old mail doesn't create badges.
+    """
+    subject = chit_data.get("email_subject") or chit_data.get("title") or ""
+    body_text = chit_data.get("email_body_text") or ""
+    combined_text = subject + " " + body_text
+    has_delivery = _check_delivery_completion(combined_text)
+    email_time = _email_time_utc(chit_data)
+    upserted = 0
+    for match in matches:
+        event_date = _badge_event_date(match["category"], combined_text, email_time)
+        if _is_past_keep_window(event_date or email_time):
+            continue
+        if match["category"] == "Package" and has_delivery:
+            match["_is_completed"] = True
+        match["_event_date"] = event_date
+        _upsert_badge(cursor, chit_data["id"], match, subject, email_time)
+        upserted += 1
+    return upserted
+
+
+# Phrases that contain "delivered" but describe a future or failed delivery.
+# They are stripped before the keyword check to avoid completing live packages.
+_NOT_DELIVERED_PHRASES = re.compile(
+    r"\b(?:un|not\s+|never\s+|to\s+be\s+|will\s+be\s+|be\s+|once\s+|when\s+(?:it\s+is\s+)?|if\s+)delivered\b"
+    r"|\bnot\s+(?:been\s+)?delivered\b|\bundelivered\b",
+    re.IGNORECASE,
+)
+
 
 def _check_delivery_completion(text: str) -> bool:
     """Check if email text contains delivery-related keywords.
+
+    Future/negated phrasing ("will be delivered", "not delivered",
+    "undelivered") is ignored.
 
     Args:
         text: Combined email text (subject + body) to scan.
@@ -44,74 +125,70 @@ def _check_delivery_completion(text: str) -> bool:
     """
     if not text:
         return False
-    text_lower = text.lower()
-    return any(kw in text_lower for kw in DELIVERY_KEYWORDS)
+    text_lower = _NOT_DELIVERED_PHRASES.sub(" ", text).lower()
+    return any(re.search(r"\b" + re.escape(kw) + r"\b", text_lower) for kw in DELIVERY_KEYWORDS)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Badge UPSERT Logic
 # ═══════════════════════════════════════════════════════════════════════════
 
-def _upsert_badge(cursor, chit_id: str, match: dict, email_subject: str):
+def _upsert_badge(cursor, chit_id: str, match: dict, email_subject: str, email_time=None):
     """UPSERT a single badge into the badges table.
 
     Uses INSERT ... ON CONFLICT(provider_name, code) DO UPDATE for dedup.
-
-    On insert: set status=active, detected_at=now, last_updated_at=now
-    On update: set last_updated_at=now, last_email_subject, chit_id
-
-    For Package badges, also checks delivery keywords for auto-completion.
+    last_updated_at is the email's sent time (falls back to now). On conflict
+    the newest email wins: last_updated_at only moves forward, and the
+    subject/chit only change when this email is at least as new.
+    Package badges flagged _is_completed are marked completed; archived
+    badges stay archived and an existing completed_at is kept.
 
     Args:
         cursor: Active SQLite cursor (caller manages transaction).
         chit_id: The source email chit ID.
         match: Dict from detect_badges() with category, provider_name, code, url, icon, label.
         email_subject: The email subject line for last_email_subject field.
+        email_time: UTC ISO sent time of the email, or None.
+    match["_event_date"] (optional) is the date of the thing; the newest
+    email's date wins on conflict so reschedules are picked up.
     """
     now = datetime.now(timezone.utc).isoformat()
-    badge_id = str(uuid4())
-
-    # Determine if this is a completion event (Package + delivery keywords in subject)
-    # We check the subject here; the full text check happens at the caller level
-    # and is passed via the match dict if needed.
+    seen_at = email_time or now
     is_completed = match.get("_is_completed", False)
-
+    event_date = match.get("_event_date")
+    newer = "excluded.last_updated_at >= badges.last_updated_at"
     if is_completed:
-        # UPSERT with completion: set status=completed, completed_at=now
-        cursor.execute(
-            """INSERT INTO badges (id, chit_id, category, provider_name, code, url, icon, label,
-                                   status, detected_at, last_updated_at, completed_at, last_email_subject)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)
-               ON CONFLICT(provider_name, code) DO UPDATE SET
-                   last_updated_at = excluded.last_updated_at,
-                   last_email_subject = excluded.last_email_subject,
-                   chit_id = excluded.chit_id,
-                   status = 'completed',
-                   completed_at = excluded.completed_at
-            """,
-            (
-                badge_id, chit_id, match["category"], match["provider_name"],
-                match["code"], match["url"], match["icon"], match["label"],
-                now, now, now, email_subject,
-            ),
-        )
+        status_sql = "CASE WHEN badges.status = 'archived' THEN 'archived' ELSE 'completed' END"
+        completed_sql = ("CASE WHEN badges.status IN ('completed', 'archived') "
+                         "THEN badges.completed_at ELSE excluded.completed_at END")
+        insert_status = "completed"
+        completed_at = seen_at
     else:
-        # Standard UPSERT: insert as active, or update existing
-        cursor.execute(
-            """INSERT INTO badges (id, chit_id, category, provider_name, code, url, icon, label,
-                                   status, detected_at, last_updated_at, last_email_subject)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
-               ON CONFLICT(provider_name, code) DO UPDATE SET
-                   last_updated_at = excluded.last_updated_at,
-                   last_email_subject = excluded.last_email_subject,
-                   chit_id = excluded.chit_id
-            """,
-            (
-                badge_id, chit_id, match["category"], match["provider_name"],
-                match["code"], match["url"], match["icon"], match["label"],
-                now, now, email_subject,
-            ),
-        )
+        status_sql = "badges.status"
+        completed_sql = "badges.completed_at"
+        insert_status = "active"
+        completed_at = None
+    cursor.execute(
+        f"""INSERT INTO badges (id, chit_id, category, provider_name, code, url, icon, label,
+                               status, detected_at, last_updated_at, completed_at, last_email_subject,
+                               event_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(provider_name, code) DO UPDATE SET
+               last_email_subject = CASE WHEN {newer} THEN excluded.last_email_subject ELSE badges.last_email_subject END,
+               chit_id = CASE WHEN {newer} THEN excluded.chit_id ELSE badges.chit_id END,
+               last_updated_at = MAX(badges.last_updated_at, excluded.last_updated_at),
+               event_date = CASE WHEN {newer} AND excluded.event_date IS NOT NULL
+                                 THEN excluded.event_date ELSE badges.event_date END,
+               status = {status_sql},
+               completed_at = {completed_sql}
+        """,
+        (
+            str(uuid4()), chit_id, match["category"], match["provider_name"],
+            match["code"], match["url"], match["icon"], match["label"],
+            insert_status, now, seen_at, completed_at, email_subject,
+            event_date,
+        ),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -164,22 +241,7 @@ def process_badges_for_chit(chit_data: dict, owner_id: str, cursor=None):
         if not matches:
             return 0
 
-        # Build combined text for delivery keyword check
-        subject = chit_data.get("email_subject") or chit_data.get("title") or ""
-        body_text = chit_data.get("email_body_text") or ""
-        combined_text = subject + " " + body_text
-        has_delivery = _check_delivery_completion(combined_text)
-
-        email_subject = subject
-
-        upserted = 0
-        for match in matches:
-            # Mark Package badges as completed if delivery keywords found
-            if match["category"] == "Package" and has_delivery:
-                match["_is_completed"] = True
-
-            _upsert_badge(cursor, chit_id, match, email_subject)
-            upserted += 1
+        upserted = _process_matches(cursor, chit_data, matches)
 
         if own_conn:
             conn.commit()
@@ -242,21 +304,7 @@ def process_badges_batch(email_chits: list, owner_id: str):
                 if not matches:
                     continue
 
-                # Build combined text for delivery keyword check
-                subject = chit_data.get("email_subject") or chit_data.get("title") or ""
-                body_text = chit_data.get("email_body_text") or ""
-                combined_text = subject + " " + body_text
-                has_delivery = _check_delivery_completion(combined_text)
-
-                email_subject = subject
-
-                for match in matches:
-                    if match["category"] == "Package" and has_delivery:
-                        match["_is_completed"] = True
-
-                    _upsert_badge(cursor, chit_id, match, email_subject)
-                    total_upserted += 1
-
+                total_upserted += _process_matches(cursor, chit_data, matches)
             except Exception as e:
                 logger.warning("[Badges] Error processing chit %s in batch: %s", chit_id, e)
                 continue

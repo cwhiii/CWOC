@@ -10,3 +10,4 @@ When you delete a chit, it is soft-deleted and moved to the Trash. You can acces
 ---
 
 **See also:** [Views](/frontend/html/help.html#views) · [Data Management](/frontend/html/help.html#data-management) · [Audit Log](/frontend/html/audit-log.html)
+- **Columns** — Status, Priority and Severity are not shown so the table fits its panel. On narrow screens the buttons show icons only, and on phones the Note and Tags columns are hidden too.

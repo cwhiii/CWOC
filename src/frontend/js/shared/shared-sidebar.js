@@ -372,55 +372,45 @@ function _cwocInjectSidebar() {
   html += '  </div>'; /* /filters-body */
   html += '</div>'; /* /section-filters */
 
-  /* People, Maps, Weather, Clock, Kiosk, Calculator */
+  /* People; Badges & Rules; Maps & Weather; Calculator & Clock; Audit Log & Trash */
   html += '<div class="sidebar-section" id="section-settings">';
   html += '  <button class="action-button" id="sidebar-contacts-btn" style="margin-bottom:6px;">';
   html += '    <i class="fas fa-address-book" style="font-size:1.1em;vertical-align:middle;margin-right:4px;"></i>';
   html += '    People';
   html += '  </button>';
   html += '  <div style="display:flex;gap:6px;">';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-maps-btn" title="Maps View">';
-  html += '      🗺️ Maps';
-  html += '    </button>';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-weather-btn" title="Weather (click: full page, Shift+click: modal)">';
-  html += '      🌤️ Weather';
-  html += '    </button>';
-  html += '  </div>';
-  html += '  <div style="display:flex;gap:6px;margin-top:6px;">';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-clock-btn" title="Live clocks (L)">';
-  html += '      🕐 Clock';
-  html += '    </button>';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-kiosk-btn" title="Kiosk View">';
-  html += '      📺 Kiosk';
-  html += '    </button>';
-  html += '  </div>';
-  html += '  <div style="display:flex;gap:6px;margin-top:6px;">';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-calculator-btn" title="Calculator (F4)">';
-  html += '      🧮 Calculator';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-badges-btn" title="Badges — active tracking items">';
+  html += '      🛡 Badges';
   html += '    </button>';
   html += '    <button class="action-button sidebar-compact-btn" id="sidebar-rules-btn" title="Rules Engine (F10)">';
   html += '      🤖 Rules';
   html += '    </button>';
   html += '  </div>';
   html += '  <div style="display:flex;gap:6px;margin-top:6px;">';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-badges-btn" title="Badges — active tracking items">';
-  html += '      🛡️ Badges';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-maps-btn" title="Maps View">';
+  html += '      🗺 Maps';
+  html += '    </button>';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-weather-btn" title="Weather (click: full page, Shift+click: modal)">';
+  html += '      🌤 Weather';
   html += '    </button>';
   html += '  </div>';
-  html += '</div>';
-
-  /* Trash & Custom Objects */
-  html += '<div class="sidebar-section" id="section-notif-inbox">';
-  html += '  <div style="display:flex;gap:6px;">';
+  html += '  <div style="display:flex;gap:6px;margin-top:6px;">';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-calculator-btn" title="Calculator (F4)">';
+  html += '      🧮 Calculator';
+  html += '    </button>';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-clock-btn" title="Live clocks (L)">';
+  html += '      🕐 Clock';
+  html += '    </button>';
+  html += '  </div>';
+  html += '  <div style="display:flex;gap:6px;margin-top:6px;">';
+  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-audit-log-btn" title="Audit Log">';
+  html += '      📋 Audit Log';
+  html += '    </button>';
   html += '    <button class="action-button sidebar-compact-btn" id="sidebar-trash-btn" title="View deleted chits">';
-  html += '      🗑️ Trash';
-  html += '    </button>';
-  html += '    <button class="action-button sidebar-compact-btn" id="sidebar-custom-objects-btn" title="Custom Objects">';
-  html += '      🧩 Custom Objects';
+  html += '      🗑 Trash';
   html += '    </button>';
   html += '  </div>';
   html += '</div>';
-
   html += '</div>'; /* /sidebar-scroll */
 
   /* Bottom pinned: Settings, Reference, Help */
@@ -492,7 +482,6 @@ function _cwocInitSidebar(context) {
     onClockClick: function() {},
     onWeatherClick: function() { window.location.href = '/frontend/html/weather.html'; },
     onMapsClick: function() { window.location.href = '/maps'; },
-    onKioskClick: function() { window.location.href = '/kiosk'; },
     onCalculatorClick: function() { if (typeof cwocToggleCalculator === 'function') cwocToggleCalculator(); },
     onRulesClick: function() { window.location.href = '/frontend/html/rules-manager.html'; },
     onSettingsClick: function() {
@@ -570,12 +559,10 @@ function _cwocInitSidebar(context) {
   if (weatherBtn) {
     weatherBtn.id = 'cal-weather-btn'; /* preserve ID for existing CSS/hotkey references */
     weatherBtn.onclick = function(e) { _cb('onWeatherClick')(e); };
-    // Mobile long-press → open weather modal (equivalent to shift+click)
+    // Mobile long-press → open full weather page (equivalent to shift+click)
     if (typeof enableLongPress === 'function') {
       enableLongPress(weatherBtn, function() {
-        if (typeof _openWeatherModal === 'function') {
-          _openWeatherModal();
-        }
+        _cb('onWeatherClick')({ shiftKey: true });
       });
     }
   }
@@ -587,12 +574,6 @@ function _cwocInitSidebar(context) {
     _cb('onMapsClick')();
   };
 
-  /* Kiosk */
-  var kioskBtn = document.getElementById('sidebar-kiosk-btn');
-  if (kioskBtn) kioskBtn.onclick = function() {
-    if (typeof storePreviousState === 'function') storePreviousState();
-    _cb('onKioskClick')();
-  };
 
   /* Calculator */
   var calcBtn = document.getElementById('sidebar-calculator-btn');
@@ -622,9 +603,9 @@ function _cwocInitSidebar(context) {
   var trashBtn = document.getElementById('sidebar-trash-btn');
   if (trashBtn) trashBtn.onclick = function() { window.location.href = '/frontend/html/trash.html'; };
 
-  /* Custom Objects */
-  var coBtn = document.getElementById('sidebar-custom-objects-btn');
-  if (coBtn) coBtn.onclick = function() { window.location.href = '/frontend/html/custom-objects-editor.html'; };
+  /* Audit Log */
+  var auditBtn = document.getElementById('sidebar-audit-log-btn');
+  if (auditBtn) auditBtn.onclick = function() { window.location.href = '/frontend/html/audit-log.html'; };
 
   /* Filters toggle is now handled by inline onclick on the label */
 

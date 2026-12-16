@@ -8,6 +8,9 @@ import android.os.Build
 import android.util.Log
 import com.cwoc.app.data.local.dao.ChitDao
 import com.cwoc.app.data.local.entity.ChitEntity
+import com.cwoc.app.domain.recurrence.RecurrenceEngine
+import com.cwoc.app.domain.recurrence.RecurrenceException
+import com.cwoc.app.domain.recurrence.RecurrenceRule
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -368,7 +371,8 @@ class NotificationSchedulerImpl @Inject constructor(
         habit: Boolean = false,
         habitGoal: Int? = null,
         habitSuccess: Int? = null,
-        recurrenceRule: String? = null
+        recurrenceRule: String? = null,
+        recurrenceExceptions: String? = null
     ): Long? {
         val rawUnit = alertMap["unit"] as? String
         val rawValue = alertMap["value"]
@@ -442,10 +446,19 @@ class NotificationSchedulerImpl @Inject constructor(
             else -> start ?: due // "start" (and "cycle" on a non-habit chit) count from start
         } ?: return null
         val targetMillis = parseDatetimeToMillis(targetStr, zoneId) ?: return null
-        val fireMillis = when {
-            atTarget -> targetMillis
-            afterTarget -> targetMillis + offsetSeconds * 1000
-            else -> targetMillis - offsetSeconds * 1000
+        fun fireFor(target: Long): Long = when {
+            atTarget -> target
+            afterTarget -> target + offsetSeconds * 1000
+            else -> target - offsetSeconds * 1000
+        }
+        var fireMillis = fireFor(targetMillis)
+        // Recurring chits: once the first occurrence has passed, aim at the next one
+        // (the receiver re-queues alerts after a reminder rings, so each occurrence gets its turn)
+        if (!habit && fireMillis <= System.currentTimeMillis() && !recurrenceRule.isNullOrBlank()) {
+            nextRecurringFireMillis(
+                recurrenceRule, recurrenceExceptions, baseStr = start ?: due ?: point ?: targetStr,
+                targetStr = targetStr, zoneId = zoneId, skipCompleted = checkUndone, fireFor = ::fireFor
+            )?.let { fireMillis = it }
         }
         Log.d(TAG, "Notification alert: chit=$chitId, targetType=$targetType, unit=$unit, " +
             "atTarget=$atTarget, afterTarget=$afterTarget, legacy=$legacyReminder, offsetSeconds=$offsetSeconds, " +
@@ -454,6 +467,79 @@ class NotificationSchedulerImpl @Inject constructor(
     }
 
     /** Habit cycle frequency from the chit's recurrence rule JSON (default DAILY). */
+    /**
+     * Fire time for the first upcoming occurrence of a recurring chit.
+     * Every occurrence shifts the target datetime by the same amount as the occurrence
+     * moved from the base (start, else due, else point in time), then [fireFor] applies
+     * the alert's offset. Broken-off occurrences are skipped by the engine; completed
+     * ones are skipped when [skipCompleted] (the alert's "only if undone").
+     */
+    private fun nextRecurringFireMillis(
+        ruleJson: String,
+        exceptionsJson: String?,
+        baseStr: String,
+        targetStr: String,
+        zoneId: ZoneId,
+        skipCompleted: Boolean,
+        fireFor: (Long) -> Long
+    ): Long? {
+        return try {
+            val gson = Gson()
+            val rule = gson.fromJson(ruleJson, RecurrenceRule::class.java) ?: return null
+            if (rule.freq.isBlank()) return null
+            val exceptions: List<RecurrenceException> =
+                if (exceptionsJson.isNullOrBlank() || exceptionsJson == "null") emptyList()
+                else gson.fromJson(exceptionsJson, object : TypeToken<List<RecurrenceException>>() {}.type) ?: emptyList()
+            val baseLdt = parseToLocalDateTime(baseStr, zoneId) ?: return null
+            val targetLdt = parseToLocalDateTime(targetStr, zoneId) ?: return null
+            val today = LocalDate.now(zoneId)
+            // The engine walks from the base one occurrence at a time (365 max), so jump an
+            // old plain series forward first (counted series must start from the real base)
+            var walkBase = baseLdt
+            if (rule.count == null && rule.byDay.isNullOrEmpty() && walkBase.toLocalDate().isBefore(today.minusDays(3))) {
+                val interval = rule.interval.coerceAtLeast(1).toLong()
+                val gap = when (rule.freq.uppercase()) {
+                    "DAILY" -> java.time.temporal.ChronoUnit.DAYS.between(walkBase.toLocalDate(), today.minusDays(3))
+                    "WEEKLY" -> java.time.temporal.ChronoUnit.WEEKS.between(walkBase.toLocalDate(), today.minusDays(3))
+                    "MONTHLY" -> java.time.temporal.ChronoUnit.MONTHS.between(walkBase.toLocalDate(), today.minusDays(3))
+                    "YEARLY" -> java.time.temporal.ChronoUnit.YEARS.between(walkBase.toLocalDate(), today.minusDays(3))
+                    else -> 0L
+                }
+                val steps = (gap / interval) * interval
+                if (steps > 0) {
+                    walkBase = when (rule.freq.uppercase()) {
+                        "DAILY" -> walkBase.plusDays(steps)
+                        "WEEKLY" -> walkBase.plusWeeks(steps)
+                        "MONTHLY" -> walkBase.plusMonths(steps)
+                        else -> walkBase.plusYears(steps)
+                    }
+                }
+            }
+            val now = System.currentTimeMillis()
+            RecurrenceEngine().expand(
+                rule = rule,
+                baseStart = walkBase,
+                baseEnd = null,
+                rangeStart = today.minusDays(2),
+                rangeEnd = today.plusDays(120),
+                exceptions = exceptions,
+                timezone = zoneId.id
+            ).firstNotNullOfOrNull { instance ->
+                val occurrence = instance.startDatetime ?: return@firstNotNullOfOrNull null
+                if (skipCompleted && instance.isCompleted) return@firstNotNullOfOrNull null
+                val shifted = targetLdt.plus(java.time.Duration.between(baseLdt, occurrence))
+                fireFor(shifted.atZone(zoneId).toInstant().toEpochMilli()).takeIf { it > now }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "nextRecurringFireMillis failed: ${e.message}")
+            null
+        }
+    }
+    /** Stored datetime string to a wall-clock LocalDateTime in [zoneId] (offset forms are converted). */
+    private fun parseToLocalDateTime(dateStr: String, zoneId: ZoneId): LocalDateTime? {
+        val millis = parseDatetimeToMillis(dateStr, zoneId) ?: return null
+        return java.time.Instant.ofEpochMilli(millis).atZone(zoneId).toLocalDateTime()
+    }
     private fun habitCycleFreq(recurrenceRule: String?): String {
         if (recurrenceRule.isNullOrBlank()) return "DAILY"
         return try {
@@ -495,7 +581,7 @@ class NotificationSchedulerImpl @Inject constructor(
             start = chit.startDatetime, end = chit.endDatetime, due = chit.dueDatetime, point = chit.pointInTime,
             zoneId = getChitZoneId(chit), chitId = chit.id,
             habit = chit.habit, habitGoal = chit.habitGoal, habitSuccess = chit.habitSuccess,
-            recurrenceRule = chit.recurrenceRule
+            recurrenceRule = chit.recurrenceRule, recurrenceExceptions = chit.recurrenceExceptions
         ) ?: return null
         return ChitAlert(
             chitId = chit.id,
@@ -671,7 +757,7 @@ class NotificationSchedulerImpl @Inject constructor(
             start = proj.startDatetime, end = proj.endDatetime, due = proj.dueDatetime, point = proj.pointInTime,
             zoneId = getZoneId(proj.timezone), chitId = proj.id,
             habit = proj.habit, habitGoal = proj.habitGoal, habitSuccess = proj.habitSuccess,
-            recurrenceRule = proj.recurrenceRule
+            recurrenceRule = proj.recurrenceRule, recurrenceExceptions = proj.recurrenceExceptions
         ) ?: return null
         return ChitAlert(
             chitId = proj.id,

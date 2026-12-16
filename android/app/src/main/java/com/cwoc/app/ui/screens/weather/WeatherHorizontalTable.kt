@@ -1,6 +1,9 @@
 package com.cwoc.app.ui.screens.weather
 
+import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,29 +11,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -39,63 +45,57 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-// ─── Constants ──────────────────────────────────────────────────────────────────
+// ─── Constants (match web mobile layout, weather.html @media max-width: 480px) ──
 
-/** Row header width matching web's location label column */
-private val RowHeaderWidth = 100.dp
+/** Location column width (web: 72px) */
+private val RowHeaderWidth = 72.dp
 
-/** Day column width matching WeatherDayBlock */
-private val DayColumnWidth = 66.dp
+/** Gap between day columns and between header column and grid (web: 6px) */
+private val ColumnGap = 6.dp
 
-/** Date header height */
-private val DateHeaderHeight = 36.dp
+/** Vertical gap between location rows (web: margin-bottom 8px) */
+private val RowGap = 8.dp
 
-/** Row height matching WeatherDayBlock */
-private val RowHeight = 90.dp
+/** Sticky date header background (web: #f5e6cc) */
+private val DateRowBg = Color(0xFFF5E6CC)
 
-/** Parchment background for the table */
-private val TableBg = Color(0xFFFFF8F0)
+/** Saved-location header background / border (web: #e0d4b5 / #8b4513) */
+private val RowHeaderBg = Color(0xFFE0D4B5)
+private val RowHeaderBorder = Color(0xFF8B4513)
 
-/** Header background: slightly darker parchment */
-private val HeaderBg = Color(0xFFF5E6D3)
+/** Chit-derived city header background / border (web: #f0e6cc / #a0522d) */
+private val CityHeaderBg = Color(0xFFF0E6CC)
+private val CityHeaderBorder = Color(0xFFA0522D)
 
-/** Drag handle color: aged brown */
-private val DragHandleColor = Color(0xFF6B4E31)
+private val TextDark = Color(0xFF4A2C2A)
+private val DragHandleColor = Color(0xFFA0522D)
 
-/** Dragged row elevation shadow */
+/** Week separator line: aged brown dark at 70% (web: .wx-week-line) */
+private val WeekLineColor = Color(0xB34A2C2A)
+
 private const val DragElevation = 12f
-
-/** Dragged row scale factor */
-private const val DragScale = 1.03f
-
-/** Dragged row opacity */
 private const val DragAlpha = 0.85f
 
-/** City row header background: lighter/more transparent than saved locations */
-private val CityRowHeaderBg = Color(0xFFFFF4E8)
-
-/** City row day block background: slightly lighter than saved locations */
-private val CityRowBg = Color(0xFFFFF8F0)
+/** One rendered table row: a saved location or a chit-derived city. */
+private data class WxRow(
+    val forecast: LocationForecast,
+    val savedIndex: Int,          // index in the ordered saved list, -1 for city rows
+    val isCity: Boolean,
+    /** Dates that show a weather block; null = every date. */
+    val visibleOnDates: Set<String>?
+)
 
 // ─── WeatherHorizontalTable Composable ──────────────────────────────────────────
 
 /**
- * Horizontal scrollable weather table with date columns and location rows.
- * Supports drag-to-reorder for location rows via long-press on row headers.
+ * Weather table matching the web page: a sticky date header, a fixed location
+ * column, a horizontally scrolling grid of day blocks, and week-separator lines that
+ * run the full table height and slide out of view under the location column.
  *
- * Matches the web's weather horizontal table layout at mobile viewport.
+ * Only the default location shows weather on every date. Every other location (and
+ * every chit-derived city row) only shows blocks on dates that have a chit there.
  *
- * @param forecasts List of location forecasts to display as rows
- * @param cityForecasts List of city forecasts for non-saved locations (displayed below saved rows)
- * @param chits List of chits for event highlighting
- * @param period Current weather period filter
- * @param periodOffset Current period offset for navigation
- * @param weekStartDay Configured week start day (0=Sun..6=Sat)
- * @param tempUnit Temperature unit: "imperial" for Fahrenheit, else Celsius
- * @param precipUnit Precipitation unit: "in" for inches, else "mm"
- * @param rowOrder Saved row order (list of location names)
- * @param onDayClick Callback when a day block is tapped (passes date string)
- * @param onReorder Callback when rows are reordered (fromIndex, toIndex)
+ * Long-press a location header to drag-reorder saved rows; tap it to see the full name.
  */
 @Composable
 fun WeatherHorizontalTable(
@@ -105,368 +105,251 @@ fun WeatherHorizontalTable(
     period: WeatherPeriod,
     periodOffset: Int,
     weekStartDay: Int,
+    defaultLocationName: String?,
     tempUnit: String,
     precipUnit: String,
     rowOrder: List<String>,
     onDayClick: (String) -> Unit,
     onReorder: (Int, Int) -> Unit
 ) {
-    // Apply saved row order to forecasts
-    val orderedForecasts = remember(forecasts, rowOrder) {
-        applyRowOrder(forecasts, rowOrder)
-    }
+    val context = LocalContext.current
 
-    // Compute visible date range based on period
+    val orderedForecasts = remember(forecasts, rowOrder) { applyRowOrder(forecasts, rowOrder) }
+
     val visibleDates = remember(orderedForecasts, period, periodOffset) {
         computeVisibleDates(orderedForecasts, period, periodOffset)
     }
 
-    // Build event map for highlighting
     val eventMap = remember(chits, orderedForecasts) {
         WeatherUtils.buildLocDateMap(chits, orderedForecasts)
     }
 
+    // Fall back to the first saved location when none is marked default
+    val defaultName = defaultLocationName ?: forecasts.firstOrNull()?.locationName
+
+    val rows = remember(orderedForecasts, cityForecasts, eventMap, defaultName) {
+        val saved = orderedForecasts.mapIndexed { index, forecast ->
+            val isDefault = forecast.locationName == defaultName
+            WxRow(forecast, index, false, if (isDefault) null else (eventMap[index] ?: emptySet()))
+        }
+        val cities = cityForecasts.map { WxRow(it, -1, true, it.eventDates) }
+        saved + cities
+    }
+
     val today = remember { LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE) }
+
+    // Indices (> 0) of dates that start a week. Web skips index 0: no line before the first day.
+    val weekStartIndices = remember(visibleDates, weekStartDay) {
+        visibleDates.indices.filter { it > 0 && WeatherUtils.isWeekStart(visibleDates[it], weekStartDay) }
+    }
 
     // ─── Drag-to-Reorder State ──────────────────────────────────────────────
     var draggedIndex by remember { mutableIntStateOf(-1) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var targetIndex by remember { mutableIntStateOf(-1) }
-    var didDrag by remember { mutableStateOf(false) }
 
     val horizontalScrollState = rememberScrollState()
+    val verticalScrollState = rememberScrollState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(TableBg)
-    ) {
-        // ─── Date Column Headers ────────────────────────────────────────────
+    Column(modifier = Modifier.fillMaxSize()) {
+        // ─── Sticky Date Header (scrolls horizontally with the grid) ────────
         Row(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(DateRowBg)
+                .padding(vertical = 4.dp)
         ) {
-            // Empty corner cell (above row headers)
-            Box(
+            Spacer(modifier = Modifier.width(RowHeaderWidth + ColumnGap))
+            Row(
                 modifier = Modifier
-                    .width(RowHeaderWidth)
-                    .height(DateHeaderHeight)
-                    .background(HeaderBg)
-                    .padding(4.dp),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .horizontalScroll(horizontalScrollState),
+                horizontalArrangement = Arrangement.spacedBy(ColumnGap)
             ) {
-                Text(
-                    text = "Location",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = DragHandleColor
-                )
+                visibleDates.forEach { dateStr ->
+                    Column(
+                        modifier = Modifier.width(DayBlockWidth).padding(vertical = 4.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = formatDayOfWeek(dateStr),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDark.copy(alpha = 0.8f)
+                        )
+                        Text(
+                            text = formatMonthDay(dateStr),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDark,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // ─── Body: fixed location column + horizontally scrolling grid ──────
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(verticalScrollState)
+        ) {
+            // Location column
+            Column(modifier = Modifier.width(RowHeaderWidth)) {
+                rows.forEach { row ->
+                    val isDragging = row.savedIndex >= 0 && draggedIndex == row.savedIndex
+                    RowHeaderCell(
+                        row = row,
+                        isDragging = isDragging,
+                        dragOffsetY = dragOffsetY,
+                        onTap = { showFullName(context, row.forecast) },
+                        dragModifier = if (row.savedIndex >= 0) {
+                            Modifier.pointerInput(row.savedIndex, rows.size) {
+                                val pitch = (DayBlockHeight + RowGap).toPx()
+                                var target = -1
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { draggedIndex = row.savedIndex; dragOffsetY = 0f; target = row.savedIndex },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetY += dragAmount.y
+                                        target = (row.savedIndex + (dragOffsetY / pitch).roundToInt())
+                                            .coerceIn(0, orderedForecasts.size - 1)
+                                    },
+                                    onDragEnd = {
+                                        if (target >= 0 && target != row.savedIndex) onReorder(row.savedIndex, target)
+                                        draggedIndex = -1; dragOffsetY = 0f
+                                    },
+                                    onDragCancel = { draggedIndex = -1; dragOffsetY = 0f }
+                                )
+                            }
+                        } else Modifier
+                    )
+                    Spacer(modifier = Modifier.height(RowGap))
+                }
             }
 
-            // Scrollable date headers
-            Row(
+            Spacer(modifier = Modifier.width(ColumnGap))
+
+            // Day-block grid. Week lines are drawn here, so the scroll viewport clips them
+            // and they disappear as they reach the location column.
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(horizontalScrollState)
             ) {
-                visibleDates.forEach { dateStr ->
-                    val isToday = dateStr == today
-                    Box(
-                        modifier = Modifier
-                            .width(DayColumnWidth)
-                            .height(DateHeaderHeight)
-                            .background(if (isToday) Color(0xFFFFFDE7) else HeaderBg)
-                            .padding(2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = formatDayOfWeek(dateStr),
-                                fontSize = 10.sp,
-                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isToday) Color(0xFF6B4E31) else Color(0xFF4A2C2A)
-                            )
-                            Text(
-                                text = formatMonthDay(dateStr),
-                                fontSize = 10.sp,
-                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isToday) Color(0xFF6B4E31) else Color(0xFF4A2C2A)
+                Column(
+                    modifier = Modifier.drawBehind {
+                        val pitch = (DayBlockWidth + ColumnGap).toPx()
+                        val halfGap = ColumnGap.toPx() / 2f
+                        weekStartIndices.forEach { i ->
+                            val x = i * pitch - halfGap
+                            drawLine(
+                                color = WeekLineColor,
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = 2.dp.toPx()
                             )
                         }
                     }
-                }
-            }
-        }
-
-        // ─── Location Rows with Drag-to-Reorder ─────────────────────────────
-        orderedForecasts.forEachIndexed { index, forecast ->
-            val isDragging = draggedIndex == index
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .zIndex(if (isDragging) 1f else 0f)
-                    .offset { IntOffset(0, if (isDragging) dragOffsetY.roundToInt() else 0) }
-                    .graphicsLayer {
-                        if (isDragging) {
-                            shadowElevation = DragElevation
-                            scaleX = DragScale
-                            scaleY = DragScale
-                            alpha = DragAlpha
-                        }
-                    }
-            ) {
-                // ─── Row Header (Location Label + Drag Handle) ──────────────
-                Box(
-                    modifier = Modifier
-                        .width(RowHeaderWidth)
-                        .height(RowHeight)
-                        .background(if (isDragging) Color(0xFFF0E0C0) else HeaderBg)
-                        .pointerInput(index) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggedIndex = index
-                                    dragOffsetY = 0f
-                                    didDrag = false
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffsetY += dragAmount.y
-                                    didDrag = true
-
-                                    // Calculate target index based on drag offset
-                                    val itemHeight = RowHeight.toPx()
-                                    if (itemHeight > 0) {
-                                        val rawTarget = index + (dragOffsetY / itemHeight).roundToInt()
-                                        targetIndex = rawTarget.coerceIn(0, orderedForecasts.size - 1)
+                ) {
+                    rows.forEach { row ->
+                        val isDragging = row.savedIndex >= 0 && draggedIndex == row.savedIndex
+                        Row(
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        translationY = dragOffsetY
+                                        shadowElevation = DragElevation
+                                        alpha = DragAlpha
                                     }
                                 },
-                                onDragEnd = {
-                                    if (didDrag && draggedIndex >= 0 && targetIndex >= 0 && draggedIndex != targetIndex) {
-                                        onReorder(draggedIndex, targetIndex)
-                                    }
-                                    draggedIndex = -1
-                                    dragOffsetY = 0f
-                                    targetIndex = -1
-                                    didDrag = false
-                                },
-                                onDragCancel = {
-                                    draggedIndex = -1
-                                    dragOffsetY = 0f
-                                    targetIndex = -1
-                                    didDrag = false
-                                }
-                            )
-                        }
-                        .padding(4.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        // Drag handle icon
-                        Text(
-                            text = "⋮⋮",
-                            fontSize = 14.sp,
-                            color = DragHandleColor.copy(alpha = 0.6f),
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-
-                        // Location label
-                        Text(
-                            text = forecast.locationName,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF4A2C2A),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        // Address (if different from label)
-                        if (forecast.address.isNotBlank() &&
-                            forecast.address.lowercase() != forecast.locationName.lowercase()
+                            horizontalArrangement = Arrangement.spacedBy(ColumnGap)
                         ) {
-                            Text(
-                                text = forecast.address,
-                                fontSize = 9.sp,
-                                color = Color(0xFF6B4E31).copy(alpha = 0.7f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // ─── Day Blocks (Horizontally Scrollable) ───────────────────
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(horizontalScrollState)
-                ) {
-                    visibleDates.forEach { dateStr ->
-                        val dailyForecast = forecast.daily.find { it.date == dateStr }
-                        val isToday = dateStr == today
-                        val hasEvent = eventMap[index]?.contains(dateStr) == true
-                        val isWeekStart = WeatherUtils.isWeekStart(dateStr, weekStartDay)
-
-                        if (dailyForecast != null) {
-                            val isExtreme = WeatherUtils.isExtreme(
-                                dailyForecast.tempHigh,
-                                dailyForecast.tempLow,
-                                dailyForecast.weatherCode
-                            )
-
-                            WeatherDayBlock(
-                                forecast = dailyForecast,
-                                isToday = isToday,
-                                hasEvent = hasEvent,
-                                isExtreme = isExtreme,
-                                isWeekStart = isWeekStart,
-                                tempUnit = tempUnit,
-                                precipUnit = precipUnit,
-                                onClick = { onDayClick(dateStr) }
-                            )
-                        } else {
-                            // Empty placeholder for missing forecast data
-                            Box(
-                                modifier = Modifier
-                                    .width(DayColumnWidth)
-                                    .height(RowHeight)
-                                    .background(Color(0xFFFFF8E1))
-                                    .padding(4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "—",
-                                    fontSize = 14.sp,
-                                    color = Color(0xFF6B4E31).copy(alpha = 0.4f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Subtle divider between rows
-            if (index < orderedForecasts.size - 1) {
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color(0xFF8B5A2B).copy(alpha = 0.2f))
-                )
-            }
-        }
-
-        // ─── City Rows (Non-Saved Locations) ────────────────────────────────
-        if (cityForecasts.isNotEmpty()) {
-            // Separator between saved and city rows
-            Spacer(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(Color(0xFF8B5A2B).copy(alpha = 0.3f))
-            )
-
-            cityForecasts.forEachIndexed { cityIndex, cityForecast ->
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // ─── City Row Header (Distinct Styling) ─────────────────
-                    Box(
-                        modifier = Modifier
-                            .width(RowHeaderWidth)
-                            .height(RowHeight)
-                            .background(CityRowHeaderBg)
-                            .padding(4.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            // City label with 📍 prefix (already in locationName from ViewModel)
-                            Text(
-                                text = cityForecast.locationName,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Normal,
-                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                color = Color(0xFF5A3E28),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            // "from chits" subtitle
-                            Text(
-                                text = cityForecast.address,
-                                fontSize = 9.sp,
-                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
-                                color = Color(0xFF6B4E31).copy(alpha = 0.5f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // ─── City Day Blocks (Horizontally Scrollable) ──────────
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(horizontalScrollState)
-                    ) {
-                        visibleDates.forEach { dateStr ->
-                            val dailyForecast = cityForecast.daily.find { it.date == dateStr }
-                            val isToday = dateStr == today
-                            val isWeekStart = WeatherUtils.isWeekStart(dateStr, weekStartDay)
-
-                            if (dailyForecast != null) {
-                                val isExtreme = WeatherUtils.isExtreme(
-                                    dailyForecast.tempHigh,
-                                    dailyForecast.tempLow,
-                                    dailyForecast.weatherCode
-                                )
-
-                                WeatherDayBlock(
-                                    forecast = dailyForecast,
-                                    isToday = isToday,
-                                    hasEvent = true, // City rows always have events (that's why they exist)
-                                    isExtreme = isExtreme,
-                                    isWeekStart = isWeekStart,
-                                    tempUnit = tempUnit,
-                                    precipUnit = precipUnit,
-                                    onClick = { onDayClick(dateStr) }
-                                )
-                            } else {
-                                // Empty placeholder for missing forecast data
-                                Box(
-                                    modifier = Modifier
-                                        .width(DayColumnWidth)
-                                        .height(RowHeight)
-                                        .background(CityRowBg)
-                                        .padding(4.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "—",
-                                        fontSize = 14.sp,
-                                        color = Color(0xFF6B4E31).copy(alpha = 0.3f)
+                            visibleDates.forEach { dateStr ->
+                                val daily = row.forecast.daily.find { it.date == dateStr }
+                                val hasEvent = row.isCity || eventMap[row.savedIndex]?.contains(dateStr) == true
+                                val shown = row.visibleOnDates?.contains(dateStr) ?: true
+                                if (daily != null && shown) {
+                                    WeatherDayBlock(
+                                        forecast = daily,
+                                        isToday = dateStr == today,
+                                        hasEvent = hasEvent,
+                                        tempUnit = tempUnit,
+                                        precipUnit = precipUnit,
+                                        onClick = { onDayClick(dateStr) }
                                     )
+                                } else {
+                                    // Invisible placeholder keeps columns aligned (web: visibility:hidden)
+                                    Spacer(modifier = Modifier.width(DayBlockWidth).height(DayBlockHeight))
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(RowGap))
                     }
-                }
-
-                // Subtle divider between city rows
-                if (cityIndex < cityForecasts.size - 1) {
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(Color(0xFF8B5A2B).copy(alpha = 0.15f))
-                    )
                 }
             }
         }
     }
+}
+
+/** Location header cell: drag handle + label (address hidden, as on mobile web). */
+@Composable
+private fun RowHeaderCell(
+    row: WxRow,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    onTap: () -> Unit,
+    dragModifier: Modifier
+) {
+    val shape = RoundedCornerShape(5.dp)
+    val bg = if (row.isCity) CityHeaderBg else RowHeaderBg
+    val border = if (row.isCity) CityHeaderBorder else RowHeaderBorder
+    Column(
+        modifier = Modifier
+            .width(RowHeaderWidth)
+            .height(DayBlockHeight)
+            .zIndex(if (isDragging) 1f else 0f)
+            .graphicsLayer {
+                if (isDragging) {
+                    translationY = dragOffsetY
+                    shadowElevation = DragElevation
+                    alpha = DragAlpha
+                }
+            }
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .clickable(onClick = onTap)
+            .then(dragModifier)
+            .padding(4.dp),
+        verticalArrangement = Arrangement.Top
+    ) {
+        if (!row.isCity) {
+            Text(
+                text = "☰",
+                fontSize = 10.sp,
+                color = DragHandleColor.copy(alpha = 0.5f),
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
+        Text(
+            // Web hides the 📍 prefix on mobile
+            text = row.forecast.locationName.removePrefix("📍").trim(),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextDark,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Tap on a location header shows its full name (web: _wxInitCityTap). */
+private fun showFullName(context: android.content.Context, forecast: LocationForecast) {
+    val fullName = forecast.locationName +
+        (if (forecast.address.isNotBlank()) " — ${forecast.address}" else "")
+    if (fullName.isNotBlank()) Toast.makeText(context, fullName, Toast.LENGTH_SHORT).show()
 }
 
 // ─── Row Order Logic ────────────────────────────────────────────────────────────
@@ -534,26 +417,23 @@ private fun computeVisibleDates(
 
 // ─── Date Formatting Helpers ────────────────────────────────────────────────────
 
-/**
- * Format a date string (YYYY-MM-DD) to day-of-week abbreviation (Mon, Tue, etc.)
- */
+private val DowNames = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
+private val MonthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** Day-of-week abbreviation (Sun, Mon, ...) for a YYYY-MM-DD string. */
 private fun formatDayOfWeek(dateStr: String): String {
     return try {
-        val date = LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
-        val dayNames = arrayOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-        dayNames[date.dayOfWeek.value - 1]
+        DowNames[LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE).dayOfWeek.value % 7]
     } catch (_: Exception) {
         "?"
     }
 }
 
-/**
- * Format a date string (YYYY-MM-DD) to month/day label (e.g., "1/15", "12/3")
- */
+/** "Jan 5" style label for a YYYY-MM-DD string (matches web's _wxFormatDate). */
 private fun formatMonthDay(dateStr: String): String {
     return try {
         val date = LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
-        "${date.monthValue}/${date.dayOfMonth}"
+        "${MonthNames[date.monthValue - 1]} ${date.dayOfMonth}"
     } catch (_: Exception) {
         "?"
     }

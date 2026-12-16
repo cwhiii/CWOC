@@ -16,6 +16,8 @@ CWOC provides extensive keyboard shortcuts for fast navigation and actions. Pres
 - `W` — [Weather page](/frontend/html/weather.html) (Shift+W for quick modal)
 - `V` — Navigate panel
 - `.` — Period selector
+- `←` / `→` — Previous / next period (day, week, month, year, etc.) in Calendar views
+- `D` — Jump to today in the current Calendar period (day, week, month, year, etc.)
 - `?` — Hotkey reference overlay
 - `F4` — Calculator
 - `F9` — Settings

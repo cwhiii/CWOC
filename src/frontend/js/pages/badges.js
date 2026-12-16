@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    CWOC Badges Page — badges.js
    Fetches badge data from the API and renders categorized badge cards.
-   Handles staleness display, dismiss actions, and recently completed section.
+   Handles staleness display, dismiss actions, and the Complete section.
 
    Depends on: shared-utils.js (getCachedSettings, cwocToast, cwocConfirm),
                shared-sidebar.js (_cwocInitSidebar, toggleSidebar),
@@ -67,7 +67,7 @@ function _initBadgesSidebar() {
 }
 
 /**
- * Inject page-specific sidebar controls: Recently Completed dropdown + Refresh button.
+ * Inject page-specific sidebar controls: Complete-section time window dropdown + Refresh button.
  * Inserts after the create section in the shared sidebar.
  */
 function _injectBadgesSidebarControls() {
@@ -78,9 +78,9 @@ function _injectBadgesSidebarControls() {
   section.className = 'sidebar-section badges-sidebar-section';
   section.id = 'section-badges-controls';
 
-  // Recently Completed dropdown
+  // Complete section time window dropdown
   var label = document.createElement('label');
-  label.textContent = 'Recently Completed';
+  label.textContent = 'Show Complete From Last';
   label.setAttribute('for', 'badges-completed-window');
   section.appendChild(label);
 
@@ -163,16 +163,24 @@ function _showBadgesError(message) {
 // ── Rendering: Categories ────────────────────────────────────────────────────
 
 function _renderAllCategories() {
+  var shown = 0;
   for (var i = 0; i < _badgesCategories.length; i++) {
-    var cat = _badgesCategories[i];
-    _renderCategory(cat);
+    if (_renderCategory(_badgesCategories[i])) shown++;
   }
+  // One message when no category has active badges (empty categories are hidden)
+  var allEmpty = document.getElementById('badges-all-empty');
+  if (allEmpty) allEmpty.style.display = shown === 0 ? '' : 'none';
 }
 
+/**
+ * Render one category's active badges. Empty categories are hidden entirely.
+ * @returns {boolean} true if the category has active badges (is shown)
+ */
 function _renderCategory(category) {
   var container = document.getElementById('cards-' + category);
   var countEl = document.getElementById('count-' + category);
-  if (!container) return;
+  if (!container) return false;
+  var section = container.closest('.badge-category');
 
   // Filter active badges for this category, sorted by last_updated_at descending
   var badges = _badgesPageState.badges.filter(function(b) {
@@ -182,28 +190,19 @@ function _renderCategory(category) {
     return (b.last_updated_at || '').localeCompare(a.last_updated_at || '');
   });
 
-  // Update count
-  if (countEl) {
-    countEl.textContent = badges.length > 0 ? '(' + badges.length + ')' : '';
-  }
-
-  // Render cards or empty state
   container.innerHTML = '';
   if (badges.length === 0) {
-    var emptyNames = {
-      Package: 'packages', Flight: 'flights', Hotel: 'hotels',
-      Rental: 'rentals', Event: 'events', Restaurant: 'restaurants',
-      Transit: 'transit', Order: 'orders'
-    };
-    var empty = document.createElement('div');
-    empty.className = 'badge-empty';
-    empty.textContent = 'No active ' + (emptyNames[category] || category.toLowerCase());
-    container.appendChild(empty);
-  } else {
-    for (var i = 0; i < badges.length; i++) {
-      container.appendChild(_createBadgeCard(badges[i], false));
-    }
+    if (section) section.style.display = 'none';
+    if (countEl) countEl.textContent = '';
+    return false;
   }
+
+  if (section) section.style.display = '';
+  if (countEl) countEl.textContent = '(' + badges.length + ')';
+  for (var i = 0; i < badges.length; i++) {
+    container.appendChild(_createBadgeCard(badges[i], false));
+  }
+  return true;
 }
 
 // ── Rendering: Completed Section ─────────────────────────────────────────────
@@ -503,20 +502,22 @@ async function _onCompletedWindowChange() {
   var newValue = select.value;
   _badgesPageState.completedWindow = newValue;
 
-  // Save to settings
+  // Save to settings. POST /api/settings is a partial update: only the keys
+  // sent are changed. (The old PUT /api/settings/{id} call returned 405.)
   try {
-    var settings = await getCachedSettings();
-    var userId = (settings && settings.user_id) ? settings.user_id : 'default_user';
-
-    await fetch('/api/settings/' + encodeURIComponent(userId), {
-      method: 'PUT',
+    var resp = await fetch('/api/settings', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ badges_completed_window: newValue })
     });
-
+    if (!resp.ok) {
+      var body = await resp.text();
+      console.error('[Badges] Saving badges_completed_window=' + newValue + ' failed: HTTP ' + resp.status, body);
+      if (typeof cwocToast === 'function') cwocToast('Could not save Complete time window', 'error');
+    }
     _invalidateSettingsCache();
   } catch (err) {
-    console.error('[Badges] Failed to save completed window setting:', err);
+    console.error('[Badges] Failed to save completed window setting:', newValue, err && err.message, err && err.stack);
   }
 
   // Re-fetch badges with new window

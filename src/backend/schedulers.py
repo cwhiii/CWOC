@@ -426,6 +426,148 @@ def expand_occurrence_tz_aware(base_dt: datetime, tz_name: str, freq: str,
         return _localize_wall_clock(advanced_naive, tz_name)
 
 
+# --- Recurring chits in the alert push loop ---
+_ALERT_DATE_FIELDS = ("start_datetime", "end_datetime", "due_datetime", "point_in_time")
+_WEEKDAY_CODES = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]  # Python weekday() order
+
+
+def _parse_naive_dt(value):
+    """Parse a stored datetime string to a naive datetime (wall-clock), or None."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "").split("+")[0])
+    except (ValueError, TypeError):
+        return None
+
+
+def _iter_recurrence_occurrences(base: datetime, rule: dict, lo: datetime, hi: datetime, cap: int):
+    """Yield naive wall-clock occurrences of a recurrence rule that fall in [lo, hi].
+
+    Mirrors the frontend expansion (DAILY/WEEKLY/MONTHLY/YEARLY plus weekly byDay,
+    HOURLY/MINUTELY, until). At most `cap` occurrences are yielded.
+    """
+    freq = (rule.get("freq") or "").upper()
+    try:
+        interval = max(int(rule.get("interval") or 1), 1)
+    except (ValueError, TypeError):
+        interval = 1
+    until = _parse_naive_dt(rule.get("until"))
+    if until and until.hour == 0 and until.minute == 0:
+        until = until + timedelta(days=1) - timedelta(seconds=1)  # until is inclusive for the whole day
+    count = rule.get("count")
+    yielded = 0
+    by_day = [d for d in (rule.get("byDay") or []) if d in _WEEKDAY_CODES]
+    if freq == "WEEKLY" and by_day:
+        # Day-by-day walk; the week of the base date (Sunday-start) anchors the interval
+        day = base
+        base_week = (base.date() - timedelta(days=(base.weekday() + 1) % 7))
+        occurrence_num = 0
+        # Skip ahead cheaply when no count limit needs the full history
+        if not count and lo > base:
+            day = base + timedelta(days=max((lo - base).days - 7, 0))
+        while day <= hi and yielded < cap:
+            if until and day > until:
+                return
+            week_start = day.date() - timedelta(days=(day.weekday() + 1) % 7)
+            weeks_since = (week_start - base_week).days // 7
+            if _WEEKDAY_CODES[day.weekday()] in by_day and weeks_since % interval == 0:
+                occurrence_num += 1
+                if count and occurrence_num > int(count):
+                    return
+                if day >= lo:
+                    yielded += 1
+                    yield day
+            day += timedelta(days=1)
+        return
+    if freq not in ("MINUTELY", "HOURLY", "DAILY", "WEEKLY", "MONTHLY", "YEARLY"):
+        return
+    step = {"MINUTELY": timedelta(minutes=1), "HOURLY": timedelta(hours=1),
+            "DAILY": timedelta(days=1), "WEEKLY": timedelta(weeks=1)}.get(freq)
+    index = 0
+    if step is not None and lo > base:
+        # Jump close to the window instead of walking the whole history
+        index = max(int((lo - base) / (step * interval)) - 1, 0)
+    elif lo > base:
+        months = (lo.year - base.year) * 12 + (lo.month - base.month)
+        index = max((months // (interval * (12 if freq == "YEARLY" else 1))) - 1, 0)
+    guard = 0
+    while guard < 5000 and yielded < cap:
+        guard += 1
+        if count and index >= int(count):
+            return
+        if step is not None:
+            occ = base + step * (interval * index)
+        else:
+            occ = _advance_wall_clock(base, freq, interval, index)
+        if occ > hi or (until and occ > until):
+            return
+        if occ >= lo:
+            yielded += 1
+            yield occ
+        index += 1
+
+
+def expand_recurring_chits_for_alerts(chits: list, now: datetime) -> list:
+    """Return the chits plus one shifted copy per upcoming occurrence of each recurring chit.
+
+    The alert loop only looks at a chit's stored dates, so a recurring chit would
+    alert on its first occurrence only. Each copy carries the dates of one occurrence
+    (start/end/due/point in time all shifted by the same amount), so every existing
+    check (start, due, notification offsets) works per occurrence. Copies are marked
+    with `_occurrence`. Exceptions are honored: broken-off occurrences are skipped,
+    completed ones get status Complete, and per-occurrence date overrides replace the
+    shifted dates.
+    """
+    result = []
+    for chit in chits:
+        try:
+            # The original chit always stays (it covers the first occurrence and any
+            # time-of-day alarms); copies below cover the later occurrences.
+            result.append(chit)
+            raw_rule = chit.get("recurrence_rule")
+            rule = json.loads(raw_rule) if isinstance(raw_rule, str) and raw_rule else raw_rule
+            if not isinstance(rule, dict) or not rule.get("freq") or chit.get("habit"):
+                continue  # habits have their own cycle alerts
+            base = (_parse_naive_dt(chit.get("start_datetime"))
+                    or _parse_naive_dt(chit.get("due_datetime"))
+                    or _parse_naive_dt(chit.get("point_in_time")))
+            if not base:
+                continue
+            raw_exc = chit.get("recurrence_exceptions")
+            exceptions = json.loads(raw_exc) if isinstance(raw_exc, str) and raw_exc else (raw_exc or [])
+            if not isinstance(exceptions, list):
+                exceptions = []
+            sub_daily = (rule.get("freq") or "").upper() in ("MINUTELY", "HOURLY")
+            # Notification offsets can reach weeks ahead; sub-daily series stay close to now
+            lo = now - timedelta(days=2)
+            hi = now + (timedelta(days=2) if sub_daily else timedelta(days=35))
+            for occ in _iter_recurrence_occurrences(base, rule, lo, hi, 100 if sub_daily else 45):
+                date_key = occ.strftime("%Y-%m-%d")
+                exception = next((e for e in exceptions if isinstance(e, dict) and e.get("date") == date_key), None)
+                if exception and exception.get("broken_off"):
+                    continue
+                delta = occ - base
+                if delta == timedelta(0):
+                    continue  # the original chit is the first occurrence
+                copy = dict(chit)
+                for field in _ALERT_DATE_FIELDS:
+                    original = _parse_naive_dt(chit.get(field))
+                    if original:
+                        copy[field] = (original + delta).isoformat()
+                if exception:
+                    for field in _ALERT_DATE_FIELDS:
+                        if exception.get(field):
+                            copy[field] = exception[field]
+                    if exception.get("completed"):
+                        copy["status"] = "Complete"
+                copy["_occurrence"] = occ.isoformat()
+                result.append(copy)
+        except Exception as e:
+            logger.warning(f"expand_recurring_chits_for_alerts: chit {chit.get('id')}: {e}")
+    return result
+
+
 # --- Helper — get chit focus date ---
 
 def _get_chit_focus_date(chit):
@@ -1142,6 +1284,7 @@ async def _alert_push_loop():
                 cursor.execute(
                     "SELECT id, title, start_datetime, end_datetime, due_datetime, "
                     "       point_in_time, owner_id, alerts, recurrence, "
+                    "       recurrence_rule, recurrence_exceptions, "
                     "       status, habit, habit_goal, habit_success, timezone "
                     "FROM chits "
                     "WHERE (deleted = 0 OR deleted IS NULL) "
@@ -1150,6 +1293,8 @@ async def _alert_push_loop():
                 rows = cursor.fetchall()
                 columns = [col[0] for col in cursor.description]
                 chits = [dict(zip(columns, row)) for row in rows]
+                # Recurring chits: one copy per upcoming occurrence so each one alerts
+                chits = expand_recurring_chits_for_alerts(chits, now)
 
                 # Also fetch independent alarms (standalone_alerts)
                 cursor.execute(
@@ -1197,7 +1342,7 @@ async def _alert_push_loop():
                     except Exception:
                         start_utc_iso = start_dt
                     if window_start_iso < start_utc_iso <= now_iso:
-                        key = f"start-{chit_id}-{today_str}"
+                        key = f"start-{chit_id}-{chit.get('_occurrence', today_str)}"
                         if key not in _fired_keys:
                             _fired_keys.add(key)
                             try:
@@ -1224,7 +1369,7 @@ async def _alert_push_loop():
                     except Exception:
                         due_utc_iso = due_dt
                     if window_start_iso < due_utc_iso <= now_iso:
-                        key = f"due-{chit_id}-{today_str}"
+                        key = f"due-{chit_id}-{chit.get('_occurrence', today_str)}"
                         if key not in _fired_keys:
                             _fired_keys.add(key)
                             try:

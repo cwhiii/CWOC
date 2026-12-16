@@ -209,6 +209,11 @@
             pointer-events: none;
             z-index: 11;
             margin-left: -1px;
+            transition: opacity 0.15s ease;
+        }
+        /* Separator is hidden once it scrolls under the sticky location column */
+        .wx-week-line.wx-week-line-hidden {
+            opacity: 0;
         }
 
         /* ── Error row ── */

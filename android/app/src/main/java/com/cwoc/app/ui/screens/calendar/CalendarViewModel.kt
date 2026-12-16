@@ -271,17 +271,21 @@ class CalendarViewModel @Inject constructor(
                         timezone = chit.timezone ?: "UTC"
                     )
 
+                    // Point in Time chits stay a single moment: each instance carries its own
+                    // pointInTime (no start/end), like the web's expandRecurrence.
+                    val isPointInTimeOnly = chit.startDatetime == null && chit.dueDatetime == null && chit.pointInTime != null
                     instances.forEach { instance ->
                         // Create a virtual copy of the chit with the instance's dates.
                         // Clear dueDatetime and pointInTime so getCalendarDateInfoForEvent
                         // uses startDatetime (the expanded date) instead of the original
                         // due/pit date — otherwise ALL instances pile up on the original date.
+                        val instanceIso = instance.startDatetime?.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME)
                         val virtualChit = chit.copy(
                             id = "${chit.id}_v_${instance.date}",
-                            startDatetime = instance.startDatetime?.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                            endDatetime = instance.endDatetime?.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME),
+                            startDatetime = if (isPointInTimeOnly) null else instanceIso,
+                            endDatetime = if (isPointInTimeOnly) null else instance.endDatetime?.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME),
                             dueDatetime = null,
-                            pointInTime = null,
+                            pointInTime = if (isPointInTimeOnly) instanceIso else null,
                             // Clear recurrence on virtual instances so they don't get re-expanded
                             recurrenceRule = null
                         )

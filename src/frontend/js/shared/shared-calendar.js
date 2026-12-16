@@ -47,6 +47,28 @@ function _convertTagsForSave(tags) {
   return result;
 }
 
+/**
+ * PUT a full chit after a drag changed its date fields.
+ * The backend PUT replaces every column, so the COMPLETE chit must be sent;
+ * sending only {id, dates} blanks the title, tags, notes, etc.
+ * @param {Object} chit - full chit from /api/chit/{id}, with new dates already applied
+ * @returns {Promise<Response>}
+ */
+function _putChitAfterDrag(chit) {
+  ['health_data', 'weather_data'].forEach(function(f) {
+    if (chit[f] && typeof chit[f] === 'object') chit[f] = JSON.stringify(chit[f]);
+  });
+  chit.tags = _convertTagsForSave(chit.tags);
+  if (chit.locations && typeof chit.locations === 'string') {
+    try { chit.locations = JSON.parse(chit.locations); } catch (e) { chit.locations = []; }
+  }
+  return fetch('/api/chits/' + chit.id, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(chit),
+  });
+}
+
 // ── Calendar display helpers ─────────────────────────────────────────────────
 
 /**
@@ -529,19 +551,18 @@ async function _onCalDragEnd(e) {
     const info = getCalendarDateInfo(chit);
     if (!info.hasDate) { console.error('Calendar drag: chit has no date info'); return; }
 
-    // Build minimal update payload with only date fields
-    var updatePayload = { id: chit.id };
+    // Apply new dates onto the full chit (PUT replaces every field)
 
     if (info.isDueOnly) {
       // Update due_datetime
       const d = newDay || info.start;
       const newDue = new Date(d.getFullYear(), d.getMonth(), d.getDate(), newStartH, newStartM);
-      updatePayload.due_datetime = newDue.toISOString();
+      chit.due_datetime = newDue.toISOString();
     } else if (info.isPointInTime) {
       // Update point_in_time (move only, no resize)
       const d = newDay || info.start;
       const newPit = new Date(d.getFullYear(), d.getMonth(), d.getDate(), newStartH, newStartM);
-      updatePayload.point_in_time = newPit.toISOString();
+      chit.point_in_time = newPit.toISOString();
     } else {
       // Update start/end, preserve duration on move
       const d = newDay || info.start;
@@ -549,20 +570,16 @@ async function _onCalDragEnd(e) {
         const duration = info.end.getTime() - info.start.getTime();
         const newStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), newStartH, newStartM);
         const newEnd = new Date(newStart.getTime() + duration);
-        updatePayload.start_datetime = newStart.toISOString();
-        updatePayload.end_datetime = newEnd.toISOString();
+        chit.start_datetime = newStart.toISOString();
+        chit.end_datetime = newEnd.toISOString();
       } else {
         // Resize: only change end time
         const newEnd = new Date(d.getFullYear(), d.getMonth(), d.getDate(), newEndH, newEndM);
-        updatePayload.end_datetime = newEnd.toISOString();
+        chit.end_datetime = newEnd.toISOString();
       }
     }
 
-    const putResp = await fetch(`/api/chits/${chit.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updatePayload),
-    });
+    const putResp = await _putChitAfterDrag(chit);
     if (!putResp.ok) {
       var errText = await putResp.text();
       console.error('Calendar drag save failed:', chit.id, putResp.status, errText);
@@ -660,14 +677,16 @@ function _showRecurringDragModal(parentId, dateStr, newTimes, virtualChit) {
       _shiftMs = new Date(newTimes.start_datetime).getTime() - new Date(virtualChit.start_datetime).getTime();
     } else if (newTimes.due_datetime && virtualChit.due_datetime) {
       _shiftMs = new Date(newTimes.due_datetime).getTime() - new Date(virtualChit.due_datetime).getTime();
+    } else if (newTimes.point_in_time && virtualChit.point_in_time) {
+      _shiftMs = new Date(newTimes.point_in_time).getTime() - new Date(virtualChit.point_in_time).getTime();
     }
 
     // Google-style: if recurrence has byDay, replace the dragged day with the target day
     var rule = chit.recurrence_rule;
     if (rule && rule.byDay && rule.byDay.length > 0 && rule.freq === 'WEEKLY') {
       var _numToDay = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-      var oldDayOfWeek = new Date(virtualChit.start_datetime || virtualChit.due_datetime).getDay();
-      var newTargetDate = new Date((newTimes.start_datetime || newTimes.due_datetime));
+      var oldDayOfWeek = new Date(virtualChit.start_datetime || virtualChit.due_datetime || virtualChit.point_in_time).getDay();
+      var newTargetDate = new Date((newTimes.start_datetime || newTimes.due_datetime || newTimes.point_in_time));
       var newDayOfWeek = newTargetDate.getDay();
       var oldDayStr = _numToDay[oldDayOfWeek];
       var newDayStr = _numToDay[newDayOfWeek];
@@ -681,11 +700,13 @@ function _showRecurringDragModal(parentId, dateStr, newTimes, virtualChit) {
       if (_shiftMs && chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.due_datetime) chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + _shiftMs).toISOString();
+      if (_shiftMs && chit.point_in_time) chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + _shiftMs).toISOString();
     } else {
       // No byDay — just shift the parent dates
       if (_shiftMs && chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.due_datetime) chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + _shiftMs).toISOString();
+      if (_shiftMs && chit.point_in_time) chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + _shiftMs).toISOString();
     }
 
     ['health_data', 'weather_data'].forEach(function(f) { if (chit[f] && typeof chit[f] === 'object') chit[f] = JSON.stringify(chit[f]); });
@@ -730,14 +751,16 @@ function _showRecurringDragModal(parentId, dateStr, newTimes, virtualChit) {
       _shiftMs = new Date(newTimes.start_datetime).getTime() - new Date(virtualChit.start_datetime).getTime();
     } else if (newTimes.due_datetime && virtualChit.due_datetime) {
       _shiftMs = new Date(newTimes.due_datetime).getTime() - new Date(virtualChit.due_datetime).getTime();
+    } else if (newTimes.point_in_time && virtualChit.point_in_time) {
+      _shiftMs = new Date(newTimes.point_in_time).getTime() - new Date(virtualChit.point_in_time).getTime();
     }
 
     // Google-style: if recurrence has byDay, replace the dragged day with the target day
     var rule = chit.recurrence_rule;
     if (rule && rule.byDay && rule.byDay.length > 0 && rule.freq === 'WEEKLY') {
       var _numToDay = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
-      var oldDayOfWeek = new Date(virtualChit.start_datetime || virtualChit.due_datetime).getDay();
-      var newTargetDate = new Date((newTimes.start_datetime || newTimes.due_datetime));
+      var oldDayOfWeek = new Date(virtualChit.start_datetime || virtualChit.due_datetime || virtualChit.point_in_time).getDay();
+      var newTargetDate = new Date((newTimes.start_datetime || newTimes.due_datetime || newTimes.point_in_time));
       var newDayOfWeek = newTargetDate.getDay();
       var oldDayStr = _numToDay[oldDayOfWeek];
       var newDayStr = _numToDay[newDayOfWeek];
@@ -749,10 +772,12 @@ function _showRecurringDragModal(parentId, dateStr, newTimes, virtualChit) {
       if (_shiftMs && chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.due_datetime) chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + _shiftMs).toISOString();
+      if (_shiftMs && chit.point_in_time) chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + _shiftMs).toISOString();
     } else {
       if (_shiftMs && chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + _shiftMs).toISOString();
       if (_shiftMs && chit.due_datetime) chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + _shiftMs).toISOString();
+      if (_shiftMs && chit.point_in_time) chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + _shiftMs).toISOString();
     }
 
     ['health_data', 'weather_data'].forEach(function(f) { if (chit[f] && typeof chit[f] === 'object') chit[f] = JSON.stringify(chit[f]); });
@@ -898,27 +923,14 @@ function enableMonthDrag(monthGrid, onDrop) {
 
       if (info.isDueOnly) {
         chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + dayDiff).toISOString();
+      } else if (info.isPointInTime) {
+        chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + dayDiff).toISOString();
       } else {
         if (chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + dayDiff).toISOString();
         if (chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + dayDiff).toISOString();
       }
 
-      // Build minimal update payload with only date fields
-      var updatePayload = { id: chit.id };
-      if (info.isDueOnly) {
-        updatePayload.due_datetime = new Date(new Date(chit.due_datetime).getTime() + dayDiff).toISOString();
-      } else if (info.isPointInTime) {
-        updatePayload.point_in_time = new Date(new Date(chit.point_in_time).getTime() + dayDiff).toISOString();
-      } else {
-        if (chit.start_datetime) updatePayload.start_datetime = new Date(new Date(chit.start_datetime).getTime() + dayDiff).toISOString();
-        if (chit.end_datetime) updatePayload.end_datetime = new Date(new Date(chit.end_datetime).getTime() + dayDiff).toISOString();
-      }
-
-      var putResp = await fetch(`/api/chits/${chit.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatePayload),
-      });
+      var putResp = await _putChitAfterDrag(chit);
       if (!putResp.ok) {
         var errText = await putResp.text();
         console.error('[MonthDrag] Save failed:', chit.id, putResp.status, errText);
@@ -1001,33 +1013,13 @@ function enableAllDayDrag(allDayEventsRow, days) {
 
       if (info.isDueOnly) {
         chit.due_datetime = new Date(new Date(chit.due_datetime).getTime() + dayDiff).toISOString();
+      } else if (info.isPointInTime) {
+        chit.point_in_time = new Date(new Date(chit.point_in_time).getTime() + dayDiff).toISOString();
       } else {
         if (chit.start_datetime) chit.start_datetime = new Date(new Date(chit.start_datetime).getTime() + dayDiff).toISOString();
         if (chit.end_datetime) chit.end_datetime = new Date(new Date(chit.end_datetime).getTime() + dayDiff).toISOString();
       }
-      // Convert tags from object format to UUID strings for backend
-      chit.tags = _convertTagsForSave(chit.tags);
-      // Ensure locations is an array (not a string)
-      if (chit.locations && typeof chit.locations === 'string') {
-        try { chit.locations = JSON.parse(chit.locations); } catch(e) { chit.locations = []; }
-      }
-
-      // Build minimal update payload with only date fields
-      var updatePayload = { id: chit.id };
-      if (info.isDueOnly) {
-        updatePayload.due_datetime = new Date(new Date(chit.due_datetime).getTime() + dayDiff).toISOString();
-      } else if (info.isPointInTime) {
-        updatePayload.point_in_time = new Date(new Date(chit.point_in_time).getTime() + dayDiff).toISOString();
-      } else {
-        if (chit.start_datetime) updatePayload.start_datetime = new Date(new Date(chit.start_datetime).getTime() + dayDiff).toISOString();
-        if (chit.end_datetime) updatePayload.end_datetime = new Date(new Date(chit.end_datetime).getTime() + dayDiff).toISOString();
-      }
-
-      var putResp = await fetch(`/api/chits/${chit.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updatePayload),
-      });
+      var putResp = await _putChitAfterDrag(chit);
       if (!putResp.ok) {
         var errText = await putResp.text();
         console.error('All-day drag save failed:', chit.id, putResp.status, errText);

@@ -1955,6 +1955,7 @@ async function _recurrenceBreakOff(parentId, virtualChit, dateStr) {
     if (virtualChit.start_datetime) newChit.start_datetime = virtualChit.start_datetime;
     if (virtualChit.end_datetime) newChit.end_datetime = virtualChit.end_datetime;
     if (virtualChit.due_datetime) newChit.due_datetime = virtualChit.due_datetime;
+    if (virtualChit.point_in_time) newChit.point_in_time = virtualChit.point_in_time;
 
     console.log('Breaking off chit:', newChit.id, 'from parent:', parentId, 'date:', dateStr);
 

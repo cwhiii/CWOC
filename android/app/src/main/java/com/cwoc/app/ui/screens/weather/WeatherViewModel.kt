@@ -51,7 +51,9 @@ data class DailyForecast(
 data class LocationForecast(
     val locationName: String,
     val address: String,
-    val daily: List<DailyForecast>
+    val daily: List<DailyForecast>,
+    /** Dates that have a chit at this location. Used for chit-derived city rows (null = not restricted). */
+    val eventDates: Set<String>? = null
 )
 
 /**
@@ -171,6 +173,15 @@ class WeatherViewModel @Inject constructor(
     val precipUnit: StateFlow<String> = settingsRepository.settings
         .map { if ((it.unitSystem ?: "metric") == "imperial") "in" else "mm" }
         .stateIn(viewModelScope, SharingStarted.Eagerly, "mm")
+
+    /**
+     * Label of the default saved location (is_default), or the first saved location
+     * when none is marked. Only this location shows weather on every day; all other
+     * locations only show weather on days with a chit at that location.
+     */
+    val defaultLocationName: StateFlow<String?> = settingsRepository.settings
+        .map { parseDefaultLocationName(it.savedLocations) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Week start day from settings (0=Sunday..6=Saturday). */
     val weekStartDay: StateFlow<Int> = settingsRepository.settings
@@ -486,6 +497,20 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
+    /** Parse the saved_locations JSON and return the default location's label (first one if none is marked). */
+    private fun parseDefaultLocationName(savedLocationsJson: String?): String? {
+        if (savedLocationsJson.isNullOrBlank()) return null
+        return try {
+            val type = object : TypeToken<List<Map<String, Any?>>>() {}.type
+            val list = gson.fromJson<List<Map<String, Any?>>>(savedLocationsJson, type) ?: return null
+            val chosen = list.firstOrNull { it["is_default"] == true } ?: list.firstOrNull()
+            chosen?.get("label") as? String
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse saved locations for default: ${e.message}")
+            null
+        }
+    }
+
     companion object {
         private const val PREF_KEY_ROW_ORDER = "weather_row_order"
         private const val TAG = "WeatherVM"
@@ -594,7 +619,7 @@ class WeatherViewModel @Inject constructor(
             try {
                 val forecast = fetchCityWeather(cityGroup.displayName)
                 if (forecast != null) {
-                    cityForecastList.add(forecast)
+                    cityForecastList.add(forecast.copy(eventDates = cityGroup.dates.toSet()))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "City weather fetch failed for '${cityGroup.displayName}': ${e.message}")

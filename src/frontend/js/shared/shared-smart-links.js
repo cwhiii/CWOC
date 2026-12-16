@@ -51,7 +51,7 @@ var _smartLinkDetectors = [
         name: 'FedEx',
         icon: '/static/tracking/fedex.svg',
         keywords: [/\b(fedex|fed\s*ex|federal\s*express)\b/i],
-        regex: /\b(\d{12}|\d{15}|\d{20}|\d{22})\b/,
+        regex: /(?:\b(?:[tT][rR][aA][cC][kK][iI][nN][gG])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{12}|\d{15}|\d{20}|\d{22})\b/,
         url: 'https://www.fedex.com/fedextrack/?trknbr={code}',
         label: 'Track',
         priority: 2
@@ -60,7 +60,7 @@ var _smartLinkDetectors = [
         category: 'Package',
         name: 'USPS',
         icon: '/static/tracking/usps.svg',
-        keywords: [/\b(usps|postal\s*service|united\s*states\s*postal)\b/i, /\b(tracking|shipment|delivered|delivery|package)\b/i],
+        keywords: [/\b(usps|postal\s*service|united\s*states\s*postal)\b/i],
         regex: /\b(\d{20,22})\b/,
         url: 'https://tools.usps.com/go/TrackConfirmAction?tLabels={code}',
         label: 'Track',
@@ -70,7 +70,7 @@ var _smartLinkDetectors = [
         category: 'Package',
         name: 'USPS Intl',
         icon: '/static/tracking/usps.svg',
-        keywords: null,
+        keywords: [/\b(usps|postal|post|tracking|shipment|parcel|package|mail)\b/i],
         regex: /\b([A-Z]{2}\d{9}[A-Z]{2})\b/,
         url: 'https://tools.usps.com/go/TrackConfirmAction?tLabels={code}',
         label: 'Track',
@@ -81,7 +81,7 @@ var _smartLinkDetectors = [
         name: 'DHL',
         icon: '/static/tracking/dhl.svg',
         keywords: [/\b(dhl|deutsche\s*post)\b/i],
-        regex: /\b(\d{10,11})\b/,
+        regex: /(?:\b(?:[tT][rR][aA][cC][kK][iI][nN][gG])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{10,11})\b/,
         url: 'https://www.dhl.com/us-en/home/tracking/tracking-parcel.html?submit=1&tracking-id={code}',
         label: 'Track',
         priority: 5
@@ -100,8 +100,8 @@ var _smartLinkDetectors = [
         category: 'Package',
         name: 'UniUni',
         icon: '/static/tracking/uniuni.svg',
-        keywords: null,
-        regex: /\b(UU[A-Z0-9]{8,18})\b/i,
+        keywords: [/\b(uni\s*uni|uniuni\.com)\b/i],
+        regex: /\b(UU(?=(?:[A-Z]*\d){6})[A-Z0-9]{8,18})\b/i,
         url: 'https://www.uniuni.com/en/tracking?tracking_id={code}',
         label: 'Track',
         priority: 7
@@ -111,7 +111,7 @@ var _smartLinkDetectors = [
         name: 'OnTrac',
         icon: '/static/tracking/ontrac.svg',
         keywords: [/\b(ontrac|on\s*trac)\b/i],
-        regex: /\b(C\d{14})\b/i,
+        regex: /(?:\b(?:[tT][rR][aA][cC][kK][iI][nN][gG])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(C\d{14})\b/,
         url: 'https://www.ontrac.com/tracking/?number={code}',
         label: 'Track',
         priority: 8
@@ -121,7 +121,7 @@ var _smartLinkDetectors = [
         name: 'LaserShip',
         icon: '/static/tracking/lasership.svg',
         keywords: [/\b(lasership|laser\s*ship)\b/i],
-        regex: /\b(L[A-Z]\d{8,14})\b/i,
+        regex: /(?:\b(?:[tT][rR][aA][cC][kK][iI][nN][gG])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(L[A-Z]\d{8,14})\b/,
         url: 'https://www.lasership.com/track/{code}',
         label: 'Track',
         priority: 9
@@ -134,7 +134,7 @@ var _smartLinkDetectors = [
         name: 'Flight',
         icon: '/static/tracking/flight.svg',
         keywords: [/\b(flight|depart|arriv|board|gate|terminal|itinerary|booking|airline|boarding\s*pass)\b/i],
-        regex: /\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{1,4})\b/,
+        regex: /(?:\b(?:[fF][lL][iI][gG][hH][tT])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?(\d{1,4})\b/,
         url: 'https://www.flightradar24.com/{code}',
         label: 'Flight',
         priority: 1,
@@ -149,7 +149,7 @@ var _smartLinkDetectors = [
         name: 'Marriott',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(marriott|bonvoy|sheraton|westin|w\s*hotel|courtyard|fairfield|springhill|residence\s*inn|towneplace|aloft|element|moxy|le\s*meridien|st\.?\s*regis|ritz.carlton)\b/i],
-        regex: /\b(\d{8,9})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{8,9})\b/,
         url: 'https://www.marriott.com/reservation/lookUpConfirmation.mi',
         label: 'Manage',
         priority: 1
@@ -159,7 +159,7 @@ var _smartLinkDetectors = [
         name: 'Hilton',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(hilton|hampton\s*inn|doubletree|embassy\s*suites|homewood\s*suites|home2|waldorf|conrad|canopy|curio|tapestry|tempo|motto|lxr)\b/i],
-        regex: /\b(\d{8,10})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{8,10})\b/,
         url: 'https://www.hilton.com/en/book/reservation/find/',
         label: 'Manage',
         priority: 2
@@ -169,7 +169,7 @@ var _smartLinkDetectors = [
         name: 'IHG',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(ihg|holiday\s*inn|crowne\s*plaza|intercontinental|indigo|candlewood|staybridge|even\s*hotel|avid\s*hotel|atwell|vignette|kimpton)\b/i],
-        regex: /\b(\d{8,11})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{8,11})\b/,
         url: 'https://www.ihg.com/hotels/us/en/find-hotels/hotel/rooms',
         label: 'Manage',
         priority: 3
@@ -179,7 +179,7 @@ var _smartLinkDetectors = [
         name: 'Hyatt',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(hyatt|park\s*hyatt|grand\s*hyatt|andaz|thompson|alila|caption|hyatt\s*place|hyatt\s*house)\b/i],
-        regex: /\b([A-Z0-9]{6,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{6,12})\b/,
         url: 'https://www.hyatt.com/en-US/member/my-trips',
         label: 'Manage',
         priority: 4
@@ -189,7 +189,7 @@ var _smartLinkDetectors = [
         name: 'Airbnb',
         icon: '/static/tracking/airbnb.svg',
         keywords: [/\b(airbnb)\b/i],
-        regex: /\b(HM[A-Z0-9]{6,12}|[A-Z0-9]{10,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(HM[A-Z0-9]{6,12}|(?=[A-Z0-9]*\d)[A-Z0-9]{10,12})\b/,
         url: 'https://www.airbnb.com/trips/v1',
         label: 'View',
         priority: 5
@@ -199,7 +199,7 @@ var _smartLinkDetectors = [
         name: 'Booking.com',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(booking\.com)\b/i],
-        regex: /\b(\d{7,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{7,12})\b/,
         url: 'https://secure.booking.com/myreservations.html',
         label: 'Manage',
         priority: 6
@@ -209,7 +209,7 @@ var _smartLinkDetectors = [
         name: 'VRBO',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(vrbo|homeaway)\b/i],
-        regex: /\b(HA-[A-Z0-9]{6,10}|[A-Z0-9]{8,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(HA-[A-Z0-9]{6,10}|(?=[A-Z0-9]*\d)[A-Z0-9]{8,12})\b/,
         url: 'https://www.vrbo.com/trips',
         label: 'View',
         priority: 7
@@ -219,7 +219,7 @@ var _smartLinkDetectors = [
         name: 'Wyndham',
         icon: '/static/tracking/hotel.svg',
         keywords: [/\b(wyndham|days\s*inn|super\s*8|ramada|la\s*quinta|wingate|baymont|microtel|hawthorn|tryp|dolce)\b/i],
-        regex: /\b(\d{8,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{8,12})\b/,
         url: 'https://www.wyndhamhotels.com/wyndham-rewards/member/reservations',
         label: 'Manage',
         priority: 8
@@ -232,7 +232,7 @@ var _smartLinkDetectors = [
         name: 'Enterprise',
         icon: '/static/tracking/rental.svg',
         keywords: [/\b(enterprise|national\s*car|alamo)\b/i],
-        regex: /\b([A-Z0-9]{7,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{7,12})\b/,
         url: 'https://www.enterprise.com/en/reserve/view-modify-cancel.html',
         label: 'Manage',
         priority: 1
@@ -242,7 +242,7 @@ var _smartLinkDetectors = [
         name: 'Hertz',
         icon: '/static/tracking/rental.svg',
         keywords: [/\b(hertz|dollar\s*car|thrifty)\b/i],
-        regex: /\b([A-Z]\d{8,10})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b([A-Z]\d{8,10})\b/,
         url: 'https://www.hertz.com/rentacar/receipts/request-receipts.do',
         label: 'Manage',
         priority: 2
@@ -252,7 +252,7 @@ var _smartLinkDetectors = [
         name: 'Avis/Budget',
         icon: '/static/tracking/rental.svg',
         keywords: [/\b(avis|budget\s*car|budget\s*rent)\b/i],
-        regex: /\b([A-Z0-9]{8,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{8,12})\b/,
         url: 'https://www.avis.com/en/reservation/view-modify-cancel',
         label: 'Manage',
         priority: 3
@@ -262,7 +262,7 @@ var _smartLinkDetectors = [
         name: 'Turo',
         icon: '/static/tracking/rental.svg',
         keywords: [/\b(turo)\b/i],
-        regex: /\b([A-Z0-9]{6,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{6,12})\b/,
         url: 'https://turo.com/trips',
         label: 'View',
         priority: 4
@@ -275,7 +275,7 @@ var _smartLinkDetectors = [
         name: 'Ticketmaster',
         icon: '/static/tracking/event.svg',
         keywords: [/\b(ticketmaster|livenation|live\s*nation)\b/i],
-        regex: /\b(\d{2}-\d{5}-\d{7}|\d{13,16})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{2}-\d{5}-\d{7}|\d{13,16})\b/,
         url: 'https://www.ticketmaster.com/member/orders',
         label: 'Tickets',
         priority: 1
@@ -285,7 +285,7 @@ var _smartLinkDetectors = [
         name: 'Eventbrite',
         icon: '/static/tracking/event.svg',
         keywords: [/\b(eventbrite)\b/i],
-        regex: /\b(\d{10,12})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{10,12})\b/,
         url: 'https://www.eventbrite.com/mytickets/',
         label: 'Tickets',
         priority: 2
@@ -295,7 +295,7 @@ var _smartLinkDetectors = [
         name: 'AXS',
         icon: '/static/tracking/event.svg',
         keywords: [/\b(axs\.com|axs\s*tickets)\b/i],
-        regex: /\b([A-Z0-9]{8,14})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{8,14})\b/,
         url: 'https://www.axs.com/orders',
         label: 'Tickets',
         priority: 3
@@ -305,7 +305,7 @@ var _smartLinkDetectors = [
         name: 'StubHub',
         icon: '/static/tracking/event.svg',
         keywords: [/\b(stubhub)\b/i],
-        regex: /\b(\d{8,12})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{8,12})\b/,
         url: 'https://www.stubhub.com/my/orders',
         label: 'Tickets',
         priority: 4
@@ -315,7 +315,7 @@ var _smartLinkDetectors = [
         name: 'SeatGeek',
         icon: '/static/tracking/event.svg',
         keywords: [/\b(seatgeek)\b/i],
-        regex: /\b([A-Z0-9]{6,12})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{6,12})\b/,
         url: 'https://seatgeek.com/orders',
         label: 'Tickets',
         priority: 5
@@ -328,7 +328,7 @@ var _smartLinkDetectors = [
         name: 'OpenTable',
         icon: '/static/tracking/restaurant.svg',
         keywords: [/\b(opentable)\b/i],
-        regex: /\b([A-Z0-9]{8,14})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{8,14})\b/,
         url: 'https://www.opentable.com/my/reservations',
         label: 'View',
         priority: 1
@@ -338,7 +338,7 @@ var _smartLinkDetectors = [
         name: 'Resy',
         icon: '/static/tracking/restaurant.svg',
         keywords: [/\b(resy)\b/i],
-        regex: /\b([A-Z0-9]{6,12})\b/,
+        regex: /(?:\b(?:[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN]|[rR][eE][sS][eE][rR][vV][aA][tT][iI][oO][nN]|[bB][oO][oO][kK][iI][nN][gG]|[iI][tT][iI][nN][eE][rR][aA][rR][yY]|[rR][eE][cC][oO][rR][dD]\s+[lL][oO][cC][aA][tT][oO][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{6,12})\b/,
         url: 'https://resy.com/account/reservations',
         label: 'View',
         priority: 2
@@ -361,7 +361,7 @@ var _smartLinkDetectors = [
         name: 'Lyft',
         icon: '/static/tracking/transit.svg',
         keywords: [/\b(lyft)\b/i],
-        regex: /\b([A-Z0-9]{8,14})\b/,
+        regex: /(?:\b(?:[rR][iI][dD][eE]|[rR][eE][cC][eE][iI][pP][tT]|[cC][oO][nN][fF][iI][rR][mM][aA][tT][iI][oO][nN])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b((?=[A-Z0-9]*\d)[A-Z0-9]{8,14})\b/,
         url: 'https://www.lyft.com/ride-history',
         label: 'View',
         priority: 2
@@ -404,7 +404,7 @@ var _smartLinkDetectors = [
         name: 'Walmart Order',
         icon: '/static/tracking/order.svg',
         keywords: [/\b(walmart\.com)\b/i, /\b(walmart)\s+(order|confirmation|purchase)\b/i],
-        regex: /\b(\d{13,16})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{13,16})\b/,
         url: 'https://www.walmart.com/orders',
         label: 'Order',
         priority: 4
@@ -414,7 +414,7 @@ var _smartLinkDetectors = [
         name: 'Target Order',
         icon: '/static/tracking/order.svg',
         keywords: [/\b(target\.com)\b/i, /\b(target)\s+(order|confirmation|purchase)\b/i],
-        regex: /\b(\d{9,15})\b/,
+        regex: /(?:\b(?:[oO][rR][dD][eE][rR])(?:\s+(?:[nN][uU][mM][bB][eE][rR]|[nN][uU][mM]|[nN][oO]\.?|[cC][oO][dD][eE]|[iI][dD]|[lL][oO][cC][aA][tT][oO][rR]))?\s*(?:[iI][sS]\b)?[\s:#\-]*)\b(\d{9,15})\b/,
         url: 'https://www.target.com/orders',
         label: 'Order',
         priority: 5
@@ -497,6 +497,12 @@ function initSmartLinkRegistry(config) {
  * @param {number} [options.maxResults] - Override max results (falls back to config, then 3)
  * @returns {Array} Array of { category, name, code, url, icon, label } objects
  */
+// Billing emails (credit card payments, statements, co-branded rewards cards)
+// mention hotel/airline/rental brands and "confirmation" numbers but are not
+// reservations. Travel-type categories are skipped when this matches.
+var _smartLinkFinancialEmail = /\b(?:credit\s*card|card\s*member|cardmember|rewards\s*(?:credit\s*)?card|statement|autopay|auto\s*pay|minimum\s*(?:payment|due)|payment\s*(?:received|posted|due|scheduled|confirmation|amount|is\s*due|was\s*received|has\s*been)|amount\s*due|account\s*ending|barclays|comenity|synchrony)\b/i;
+var _smartLinkFinancialSkip = ['Flight', 'Hotel', 'Rental', 'Event', 'Restaurant', 'Transit'];
+
 function detectSmartLinks(chit, options) {
     var opts = options || {};
     var maxResults = opts.maxResults || _smartLinkConfig.maxResults || 3;
@@ -513,6 +519,7 @@ function detectSmartLinks(chit, options) {
 
     var results = [];
     var usedCategories = {}; // Only one result per category to avoid clutter
+    var isFinancial = _smartLinkFinancialEmail.test(fullText);
 
     // Sort detectors by priority within category
     var sorted = allDetectors.slice().sort(function(a, b) {
@@ -532,6 +539,9 @@ function detectSmartLinks(chit, options) {
 
         // Skip if we already have a result for this category
         if (usedCategories[det.category]) continue;
+
+        // Billing emails never produce travel/reservation links
+        if (isFinancial && _smartLinkFinancialSkip.indexOf(det.category) !== -1) continue;
 
         // Check keywords (if specified, at least one must match)
         if (det.keywords) {

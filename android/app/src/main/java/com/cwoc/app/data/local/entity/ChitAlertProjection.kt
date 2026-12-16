@@ -21,5 +21,7 @@ data class ChitAlertProjection(
     val habitGoal: Int?,
     val habitSuccess: Int?,
     /** Habit cycle period ({"freq": "DAILY"|"WEEKLY"|"MONTHLY"|"YEARLY"}) for "will be missed within" reminders. */
-    val recurrenceRule: String? = null
+    val recurrenceRule: String? = null,
+    /** Per-occurrence exceptions (broken off / completed) so recurring alerts skip those occurrences. */
+    val recurrenceExceptions: String? = null
 )

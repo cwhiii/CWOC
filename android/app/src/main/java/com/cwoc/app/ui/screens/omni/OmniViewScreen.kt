@@ -642,9 +642,10 @@ private fun OmniChronoCard(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Time column
+        // Time column (start, else due, else point in time)
+        val chronoTime = chit.startDatetime ?: chit.dueDatetime ?: chit.pointInTime
         Text(
-            text = chit.startDatetime?.let { DateUtils.formatDisplayTime(it) } ?: "—",
+            text = chronoTime?.let { DateUtils.formatDisplayTime(it) } ?: "—",
             fontSize = 12.sp,
             color = textColor.copy(alpha = 0.8f),
             modifier = Modifier.width(70.dp)
@@ -660,7 +661,7 @@ private fun OmniChronoCard(
             modifier = Modifier.weight(1f)
         )
         // Time-until badge
-        chit.startDatetime?.let { startDt ->
+        chronoTime?.let { startDt ->
             TimeUntilBadge(startDatetime = startDt)
         }
     }

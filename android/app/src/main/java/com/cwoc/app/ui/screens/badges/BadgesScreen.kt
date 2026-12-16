@@ -194,37 +194,41 @@ private fun BadgesContent(
                 .filter { it.category == category.key }
                 .sortedByDescending { it.lastUpdatedAt }
 
+            // Empty categories are hidden entirely (matches web badges.js)
+            if (categoryBadges.isEmpty()) return@forEach
+
             item(key = "header_${category.key}") {
                 CategoryHeader(category = category)
             }
 
-            if (categoryBadges.isEmpty()) {
-                item(key = "empty_${category.key}") {
-                    EmptyCategoryMessage(categoryName = category.displayName)
-                }
-            } else {
-                items(
-                    items = categoryBadges,
-                    key = { "badge_${it.id}" }
-                ) { badge ->
-                    BadgeCard(
-                        badge = badge,
-                        use24HourTime = use24HourTime,
-                        onDismiss = { onDismiss(badge.id) },
-                        onNavigateToEditor = { onNavigateToEditor(badge.chitId) }
-                    )
-                }
+            items(
+                items = categoryBadges,
+                key = { "badge_${it.id}" }
+            ) { badge ->
+                BadgeCard(
+                    badge = badge,
+                    use24HourTime = use24HourTime,
+                    onDismiss = { onDismiss(badge.id) },
+                    onNavigateToEditor = { onNavigateToEditor(badge.chitId) }
+                )
             }
         }
 
-        // Recently Completed section
+        // One message when no category has active badges
+        if (activeBadges.none { badge -> BADGE_CATEGORIES.any { it.key == badge.category } }) {
+            item(key = "all_empty") {
+                EmptyCategoryMessage(categoryName = "Badges")
+            }
+        }
+
+        // Complete section
         if (completedBadges.isNotEmpty()) {
             item(key = "completed_header") {
                 Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider(color = CwocGoldDivider, thickness = 1.dp)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Recently Completed",
+                    text = "Complete",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = CwocZoneHeaderBrown,

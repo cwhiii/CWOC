@@ -1,6 +1,6 @@
 # Calendar View
 
-Periods: Itinerary, Day, Week, Work Hours, X Days, Month, Year. Switch with the Period dropdown or `.` hotkey.
+Periods: Itinerary, Day, Week, Work Hours, X Days, Month, Year. Switch with the Period dropdown or `.` hotkey. Press `←` / `→` to go to the previous / next period, and `D` to jump to today (see [Keyboard Shortcuts](/frontend/html/help.html#hotkeys)).
 
 - **Start & end times** → timed blocks
 - **Due date only** → ⌚ icon

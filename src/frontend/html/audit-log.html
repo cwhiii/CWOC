@@ -1103,6 +1103,17 @@
                 }
             });
 
+            // GET returns tags as [{id, name}] objects; the PUT model needs UUID/name strings
+            chit.tags = _convertTagsForSave(chit.tags);
+            // health_data / weather_data are stored as JSON strings
+            ['health_data', 'weather_data'].forEach(function(f) {
+                if (chit[f] && typeof chit[f] === 'object') chit[f] = JSON.stringify(chit[f]);
+            });
+            // locations must be an array, not a string
+            if (chit.locations && typeof chit.locations === 'string') {
+                try { chit.locations = JSON.parse(chit.locations); } catch (parseErr) { chit.locations = []; }
+            }
+
             // Save via PUT with revert flag
             var saveResp = await fetch('/api/chits/' + encodeURIComponent(chitId) + '?revert=1', {
                 method: 'PUT',
@@ -1110,8 +1121,22 @@
                 body: JSON.stringify(chit)
             });
             if (!saveResp.ok) {
-                var err = await saveResp.json().catch(function() { return {}; });
-                throw new Error(err.detail || 'Save failed (' + saveResp.status + ')');
+                var errBody = await saveResp.text();
+                console.error('Revert save failed:', chitId, saveResp.status, errBody);
+                var detail = errBody;
+                try {
+                    var parsed = JSON.parse(errBody);
+                    detail = parsed.detail !== undefined ? parsed.detail : parsed;
+                } catch (jsonErr) { /* keep raw text */ }
+                // FastAPI 422 detail is an array of {loc, msg} objects
+                if (Array.isArray(detail)) {
+                    detail = detail.map(function(d) {
+                        return (d && d.msg) ? ((d.loc || []).join('.') + ': ' + d.msg) : JSON.stringify(d);
+                    }).join('; ');
+                } else if (detail && typeof detail === 'object') {
+                    detail = JSON.stringify(detail);
+                }
+                throw new Error(detail || 'Save failed (' + saveResp.status + ')');
             }
             // Refresh the audit log to show the new entry
             applyFilters();

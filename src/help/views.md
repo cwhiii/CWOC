@@ -34,7 +34,7 @@ The sidebar is organized top-to-bottom:
 - **Period** — Switch calendar period (Itinerary, Day, Week, Work Hours, X Days, Month, Year)
 - **Filters** — Collapsible filter groups for text, status, priority, tags, people, and show/hide options
 - **People & Settings** — Navigation to People and Settings pages
-- **Clock, Weather, Reference, Help** — Four compact buttons at the bottom. Clock opens a modal. Weather navigates to the full page (Shift+click for quick modal). Reference and Help open their respective overlays/pages
+- **Clock, Weather, Reference, Help** — Four compact buttons at the bottom. Clock opens a modal. Weather opens the quick modal (Shift+click, or long-press on mobile and in the app, for the full page). Reference and Help open their respective overlays/pages
 
 The Alerts and Projects views have a **View Mode** toggle in the sidebar. Projects switches between List and Kanban; Alerts switches between Chits (showing chits that have alerts) and Independent (a 3-column board for quick alarms, timers, and stopwatches not tied to any chit; order them by Manual or Time from the sidebar Order dropdown — see [Sorting](/frontend/html/help.html#filters)). The **Tasks** view has a **[Timeline](/frontend/html/help.html#timeline-view)** sub-mode that visualizes tasks as nodes with dependency lines on a horizontal scrolling canvas.
 

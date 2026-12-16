@@ -204,7 +204,9 @@ class ChitEditorViewModel @Inject constructor(
         val sharedUsers: List<SystemUser> = emptyList(),
         val savedLocations: List<String> = emptyList(),
         // L6: Default notifications to auto-populate on new chits
-        val defaultNotifications: String? = null
+        val defaultNotifications: String? = null,
+        // 0 = Sunday; orders the repeat day circles like the independent alarms
+        val weekStartDay: Int = 0
     )
 
     private val _editorSettings = MutableStateFlow(EditorSettings())
@@ -384,6 +386,7 @@ class ChitEditorViewModel @Inject constructor(
                 _editorSettings.value = EditorSettings(
                     timeFormat = settings.timeFormat ?: "12hour",
                     calendarSnap = settings.calendarSnap?.toIntOrNull() ?: 15,
+                    weekStartDay = settings.weekStartDay?.toIntOrNull() ?: 0,
                     defaultTimezone = settings.defaultTimezone ?: "America/New_York",
                     customColors = customColorsList,
                     savedLocations = savedLocationsList,

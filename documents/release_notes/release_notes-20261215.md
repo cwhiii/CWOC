@@ -1,4 +1,55 @@
 # Release Notes — 2026-12-15
+- Overhauled badge detection: stricter label-based detectors for flights, hotels, rentals, events, restaurants and packages, 30-day retention, a "Complete" section, and one-time cleanups of false positives
+
+## cwoc_server-20261215_1853
+Badges: finished badges of every kind (passed reservations, delivered packages, items with no email for 30 days) now move to the "Complete" section (renamed from "Recently Completed") instead of being hidden; previously hidden badges are restored there. Web, mobile and app.
+## cwoc_server-20261215_1850
+Badges: every badge is now kept until 30 days after the date of the thing (the check-out, flight, event or reservation date found in the email, the delivery date for packages, or the email date otherwise), and passed reservations move to Recently Completed. Empty categories are hidden on web, mobile and the app.
+## cwoc_server-20261215_1843
+Badges: credit card payment, statement and rewards-card emails no longer create hotel, flight, rental, event, restaurant or transit badges (server, web and app), and existing ones are removed on the next server start. The "Show Completed Badges From Last" dropdown now saves (it was sending a PUT the server rejects with 405).
+## cwoc_server-20261215_1839
+Badges: detectors for flights, hotels, rentals, events, restaurants, Lyft, Walmart, Target, FedEx, DHL, OnTrac and LaserShip now require a label like "Confirmation #", "Flight UA 123" or "Tracking number" before the code, which stops ads and rewards mailers from creating badges (server, web and app). Badge age now uses the email's sent date, any badge with no email for 30 days is archived, and a one-time cleanup removes existing false positives and fixes badge dates.
+## cwoc_server-20261215_1642
+Badges: undelivered packages now stay for 30 days without a new email before being archived; delivered packages are still archived after 14 days.
+## cwoc_server-20261215_1641
+Badges: packages with no new email for 14 days are archived as stale, old re-synced package emails no longer create badges, and the web Badges page now scrolls so the last row is visible.
+## cwoc_server-20261215_1635
+Badges: UniUni codes must now contain at least 6 digits, so letter-heavy ad and link tokens (e.g. UUJZ7NYVSRBXDW) no longer register as packages.
+## cwoc_server-20261215_1633
+Badges: on the next server start, a one-time cleanup re-checks every stored badge against its source email and deletes the ones the stricter detectors no longer match.
+## cwoc_server-20261215_1631
+Deleted Chits page: Restore and Delete buttons are now compact so both fit inside the Actions column with a margin.
+## cwoc_server-20261215_1626
+Badges: UniUni, USPS and USPS Intl detectors now require the carrier to be named in the email, which removes false positives. "Will be delivered" and "not delivered" no longer mark packages delivered, and delivered packages are archived after 14 days.
+## cwoc_server-20261215_1625
+Deleted Chits page: Restore and Delete buttons are now the same width.
+## cwoc_server-20261215_1621
+Sidebar Weather button: click now opens the quick weather modal, and Shift+click (long-press on mobile and in the app) opens the full Weather page. Help docs updated.
+## cwoc_server-20261215_1619
+Sidebar: People now has its own full-width row at the top, and Rules sits next to Badges, on web, mobile web and the Android app.
+## cwoc_server-20261215_1618
+Deleted Chits page: Status, Priority and Severity are now hidden at every width, and the table uses a fixed layout so it always fits its panel with wrapped text.
+## cwoc_server-20261215_1617
+Deleted Chits page loads much faster: `/api/trash` now returns only the columns the list shows (not email bodies or attachments) and a 500-character note preview. On narrow screens the table now fits the width, hiding Status, Priority and Severity (and Note and Tags on phones) and showing icon-only buttons.
+## cwoc_server-20261215_1616
+Sidebar buttons reordered on web, mobile web and the Android app (People & Badges, Maps & Weather, Calculator & Clock, Audit Log & Trash, then Rules). Custom Objects and Kiosk were removed from the sidebar and now live together in the Administration tab's Tools section; a new Audit Log sidebar button was added.
+## cwoc_server-20261215_1602
+Weather page: week separator lines now fade out when they scroll under the location column, only the default location shows weather on every day (other locations only on days with a chit there), and the 1-day weather lookup no longer overwrites the 16-day forecast cache (which left mobile web with one date column). The Android Weather screen was rebuilt to match: sticky date header, full-height week lines, colored temps, and chit-day-only blocks.
+## cwoc_server-20261215_1539
+Added the D hotkey on the web Calendar tab to jump to today in the current period, and listed D and the Left/Right arrow keys in the hotkey reference overlay.
+## cwoc_server-20261215_1535
+Fixed the calendar Left/Right arrow keys doing nothing on desktop, where the always-open sidebar was wrongly blocking them.
+## cwoc_server-20261215_1530
+Fixed chits staying visible in the web dashboard (including Calendar views) after right-click Delete until a refresh: the dashboard now skips chits flagged as deleted when it redraws.
+## cwoc_server-20261215_1525
+Fixed Audit Log "Revert to Before This Edit" failing with "[object Object]": the revert now converts tags to the format the backend accepts, and validation errors are shown as readable text.
+## cwoc_server-20261215_1522
+Fixed drag and drop in Calendar views (month, week/day timed, all-day) blanking the dragged chit: the drop sent only the dates to a PUT that replaces every field, wiping the title, tags and notes. It now sends the full chit, and point-in-time chits move correctly in month and all-day drags.
+## cwoc_server-20261215_1519
+In the web Calendar views, the Left and Right arrow keys now go to the previous and next day, week, month or year.
+## cwoc_server-20261215_1517
+Fixed the profile picture missing from the header avatar on all platforms: /api/auth/me and the switchable-users list now include profile_image_url (alias of image_url), which the web and Android clients read.
+
 ## cwoc_server-20261215_1439
 Weather forecasts for the app now geocode saved locations with the same progressive fallback as the web (full address, no zip, city/state), so all saved locations appear instead of only the ones that geocoded on the first try.
 ## cwoc_app-20261215_1439

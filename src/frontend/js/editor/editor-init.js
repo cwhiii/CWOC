@@ -551,6 +551,7 @@ async function loadChitData(chitId) {
           var cb = document.querySelector('#recurrenceByDay input[value="' + d + '"]');
           if (cb) cb.checked = true;
         });
+        cwocSyncDayPills(document.getElementById('recurrenceByDay'));
         // Activate the habit day pills
         var pills = document.querySelectorAll('#habitByDayPills .habit-day-pill');
         pills.forEach(function(pill) {
@@ -1412,6 +1413,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
   // Initialize habit day-of-week pill buttons
   if (typeof _initHabitByDayPills === 'function') _initHabitByDayPills();
+  // Build the custom-repeat day circles before any chit data is loaded into them
+  _initRecurrenceDayPills();
 
   // Wire up auto-deselect of All Day when a time is picked
   _wireAllDayAutoDeselect();
@@ -1456,7 +1459,7 @@ document.addEventListener("DOMContentLoaded", function () {
   initializeFlatpickr("#start_datetime", { dateFormat: "Y-M-d", disableMobile: true, onChange: function() { _updateRecurrenceLabels(); _refreshWeatherOnDateChange(); } });
   initializeFlatpickr("#end_datetime", { dateFormat: "Y-M-d", disableMobile: true });
   initializeFlatpickr("#due_datetime", { dateFormat: "Y-M-d", disableMobile: true, onChange: function() { _updateRecurrenceLabels(); _refreshWeatherOnDateChange(); } });
-  initializeFlatpickr("#point_in_time_date", { dateFormat: "Y-M-d", disableMobile: true, onChange: function() { _refreshWeatherOnDateChange(); } });
+  initializeFlatpickr("#point_in_time_date", { dateFormat: "Y-M-d", disableMobile: true, onChange: function() { _updateRecurrenceLabels(); _refreshWeatherOnDateChange(); } });
   initializeFlatpickr("#recurrenceUntil", { dateFormat: "Y-M-d", disableMobile: true });
 
   // Time buttons — define .value property so save/load code works unchanged.

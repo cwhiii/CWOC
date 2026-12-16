@@ -30,7 +30,7 @@ function onDateModeChange() {
   if (pointInTimeFields) pointInTimeFields.style.display = (mode === 'pointintime') ? '' : 'none';
 
   if (recurrenceFields) {
-    recurrenceFields.classList.toggle('greyed-out', mode === 'none' || mode === 'pointintime');
+    recurrenceFields.classList.toggle('greyed-out', mode === 'none' || (mode === 'pointintime' && window._chitIsEmail));
   }
   if (alldayRow) {
     alldayRow.style.display = (mode === 'none' || mode === 'pointintime') ? 'none' : '';
@@ -74,11 +74,13 @@ function onDateModeChange() {
   var allDayBtn = document.getElementById('allDayToggleBtn');
   if (allDayBtn) allDayBtn.style.display = (mode === 'none' || mode === 'pointintime') ? 'none' : '';
 
-  // Hide repeat row unless a date mode is active — also keep hidden when habit is active or Point in Time
+  // Hide repeat row unless a date mode is active — also keep hidden when habit is active.
+  // Point in Time can repeat, except email chits (their point in time is the received date).
+  const repeatBlocked = mode === 'none' || (mode === 'pointintime' && window._chitIsEmail);
   const repeatRow = document.getElementById('repeatCheckboxRow');
   const repeatOptions = document.getElementById('repeatOptionsBlock');
-  if (repeatRow) repeatRow.style.display = (mode === 'none' || mode === 'pointintime' || _isHabitOn) ? 'none' : '';
-  if ((mode === 'none' || mode === 'pointintime') && repeatOptions) repeatOptions.style.display = 'none';
+  if (repeatRow) repeatRow.style.display = (repeatBlocked || _isHabitOn) ? 'none' : '';
+  if (repeatBlocked && repeatOptions) repeatOptions.style.display = 'none';
   // When habit is on, let onHabitFrequencyChange manage repeatOptionsBlock visibility
   if (_isHabitOn && repeatOptions) {
     var recSel = document.getElementById('recurrence');
@@ -234,6 +236,9 @@ function _updateRecurrenceLabels() {
     } else if (mode === 'due') {
       const v = document.getElementById('due_datetime')?.value;
       if (v) refDate = new Date(convertMonthFormat(v) + 'T12:00:00');
+    } else if (mode === 'pointintime') {
+      const v = document.getElementById('point_in_time_date')?.value;
+      if (v) refDate = new Date(convertMonthFormat(v) + 'T12:00:00');
     }
   }
   if (!refDate || isNaN(refDate.getTime())) refDate = new Date();
@@ -306,6 +311,18 @@ function onRepeatToggle() {
   setSaveButtonUnsaved();
 }
 
+/** Build the custom-repeat day circles (shared with independent alarms; see shared-alarms.js). */
+function _initRecurrenceDayPills() {
+  const byDayDiv = document.getElementById('recurrenceByDay');
+  if (!byDayDiv) return;
+  cwocFillDayPills(byDayDiv, {
+    values: CWOC_DAY_CODES,
+    selected: [],
+    onChange: function() { setSaveButtonUnsaved(); }
+  });
+  // Week start comes from settings, which may load after the first build
+  getCachedSettings().then(function() { cwocOrderDayPills(byDayDiv); }).catch(function() {});
+}
 function onRecurrenceFreqChange() {
   const byDayDiv = document.getElementById('recurrenceByDay');
   const sel = document.getElementById('recurrence');
@@ -400,6 +417,7 @@ function _loadRecurrenceRule(rule) {
         const cb = document.querySelector(`#recurrenceByDay input[value="${d}"]`);
         if (cb) cb.checked = true;
       });
+      cwocSyncDayPills(document.getElementById('recurrenceByDay'));
     }
   }
 
@@ -717,6 +735,7 @@ function _syncHabitByDayToRecurrence(days) {
   document.querySelectorAll('#recurrenceByDay input[type="checkbox"]').forEach(function(cb) {
     cb.checked = days.indexOf(cb.value) !== -1;
   });
+  cwocSyncDayPills(document.getElementById('recurrenceByDay'));
 }
 
 /**

@@ -1091,6 +1091,11 @@ input:checked + .slider:before {
     margin-top: 0.15em;
 }
 
+/* Repeat row (chit editor): same circles, kept to a compact width instead of the full card */
+.cwoc-alarm-days.cwoc-alarm-days-fit {
+    max-width: 260px;
+    margin-top: 4px;
+}
 /* Day pills: green with black text when on, grey with red text when off.
    The checkbox inside is visually hidden; clicking the pill toggles it. */
 /* Day circles: the day's initial; the same height as the top-row controls.

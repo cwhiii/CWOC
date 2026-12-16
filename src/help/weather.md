@@ -32,7 +32,7 @@ On the calendar, chits with stored weather data show a compact weather summary o
 - **Precipitation** — Shown on Day, Week, Work Hours, and X Days views
 - **⏳ Stale indicator** — Appears when the forecast data is more than 24 hours old
 
-If a chit has a location but no stored weather data yet, it falls back to fetching weather in the background. The 🌤️ Weather button in the sidebar opens the full Weather page (click) or the quick weather modal (Shift+click).
+If a chit has a location but no stored weather data yet, it falls back to fetching weather in the background. The 🌤️ Weather button in the sidebar opens the quick weather modal (click) or the full Weather page (Shift+click on desktop, long-press on mobile and in the app).
 
 ## Weather Page
 
@@ -42,7 +42,7 @@ The Weather page shows a comprehensive forecast table for all your saved locatio
 - The **📊 Full Forecast** button in the weather modal
 - Click the **🌤️ Weather** button in the sidebar
 
-The page displays one row per saved location, with up to 16 days of forecast data. Each day block shows the weather icon, high/low temperatures, and precipitation. Temperatures respect your unit system setting (°F or °C). Drag rows by the ☰ handle to reorder locations — your arrangement is saved automatically. Days where you have a chit at that location are highlighted with a darker background. Click any day block to jump to that day in the Calendar Day view — any chits at that location will flash briefly to draw your eye. If no saved locations are configured, a message directs you to add them in Settings. Press `ESC` to navigate back.
+The page displays one row per saved location, with up to 16 days of forecast data. Each day block shows the weather icon, high/low temperatures, and precipitation. Temperatures respect your unit system setting (°F or °C). Drag rows by the ☰ handle to reorder locations — your arrangement is saved automatically. Only your **default** saved location (the one marked in [Settings → Saved Locations](/frontend/html/settings.html#saved-locations)) shows weather on every day. Every other saved location only shows weather blocks on days where you have a chit at that location, and those days are highlighted with a darker background. Thin vertical lines mark where each week starts; they slide out of view under the location column as you scroll sideways, and return when you scroll back. The same layout applies on desktop web, mobile web, and the Android app. Tap a location label to see its full name. Click any day block to jump to that day in the Calendar Day view — any chits at that location will flash briefly to draw your eye. If no saved locations are configured, a message directs you to add them in Settings. Press `ESC` to navigate back.
 
 ## City Rows from Chits
 

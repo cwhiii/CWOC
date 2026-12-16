@@ -104,6 +104,7 @@ fun SidebarContent(
     onClearFilters: () -> Unit = {},
     sortContent: @Composable () -> Unit = {},
     onClockClick: () -> Unit = {},
+    onWeatherClick: () -> Unit = {},
     onWeatherLongPress: () -> Unit = {},
     onCalculatorClick: () -> Unit = {},
     onReferenceClick: () -> Unit = {},
@@ -357,43 +358,33 @@ fun SidebarContent(
             }
 
             // ─── 13. Quick Access Buttons ─────────────────────────────────
-            Button(
-                onClick = { onNavigate(Screen.Contacts); onClose() },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = BrownBackground, contentColor = ParchmentText),
-                shape = RoundedCornerShape(4.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-            ) { Text("👥 People", fontSize = 14.sp) }
+            // Order: People; Badges & Rules; Maps & Weather; Calculator & Clock; Audit Log & Trash
+            SidebarCompactButton(text = "👥 People", onClick = { onNavigate(Screen.Contacts); onClose() }, modifier = Modifier.fillMaxWidth())
             Spacer(modifier = Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarCompactButton(text = "🗺️ Maps", onClick = { onNavigate(Screen.Map); onClose() }, modifier = Modifier.weight(1f))
+                SidebarCompactButton(text = "🛡 Badges", onClick = { onNavigate(Screen.Badges); onClose() }, modifier = Modifier.weight(1f))
+                SidebarCompactButton(text = "🤖 Rules", onClick = { onNavigate(Screen.RulesManager); onClose() }, modifier = Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SidebarCompactButton(text = "🗺 Maps", onClick = { onNavigate(Screen.Map); onClose() }, modifier = Modifier.weight(1f))
                 SidebarCompactButton(
-                    text = "🌤️ Weather",
+                    text = "🌤 Weather",
+                    // Tap opens the quick modal; long-press opens the full Weather page
                     onClick = { onWeatherLongPress(); onClose() },
-                    onLongClick = { onWeatherLongPress() },
+                    onLongClick = { onWeatherClick(); onClose() },
                     modifier = Modifier.weight(1f)
                 )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarCompactButton(text = "🕐 Clock", onClick = onClockClick, modifier = Modifier.weight(1f))
-                SidebarCompactButton(text = "📺 Kiosk", onClick = { onClose() }, modifier = Modifier.weight(1f))
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 SidebarCompactButton(text = "🧮 Calc", onClick = onCalculatorClick, modifier = Modifier.weight(1f))
-                SidebarCompactButton(text = "🤖 Rules", onClick = { onNavigate(Screen.RulesManager); onClose() }, modifier = Modifier.weight(1f))
+                SidebarCompactButton(text = "🕐 Clock", onClick = onClockClick, modifier = Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(4.dp))
-            SidebarCompactButton(text = "🛡️ Badges", onClick = { onNavigate(Screen.Badges); onClose() }, modifier = Modifier.fillMaxWidth())
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = Color(0xFF8B5A2B), thickness = 1.dp)
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // ─── 14. Trash & Custom Objects ───────────────────────────────
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarCompactButton(text = "🗑️ Trash", onClick = { onNavigate(Screen.Trash); onClose() }, modifier = Modifier.weight(1f))
-                SidebarCompactButton(text = "🧩 Custom", onClick = { onNavigate(Screen.CustomObjects); onClose() }, modifier = Modifier.weight(1f))
+                SidebarCompactButton(text = "📋 Audit Log", onClick = { onNavigate(Screen.AuditLog); onClose() }, modifier = Modifier.weight(1f))
+                SidebarCompactButton(text = "🗑 Trash", onClick = { onNavigate(Screen.Trash); onClose() }, modifier = Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(12.dp))
         }

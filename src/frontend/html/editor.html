@@ -241,15 +241,8 @@
                                                         <option value="YEARLY">years</option>
                                                     </select>
                                                 </div>
-                                                <div id="recurrenceByDay" style="display:none;margin-top:4px;gap:4px;flex-wrap:wrap;">
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="SU" /> Su</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="MO" /> Mo</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="TU" /> Tu</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="WE" /> We</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="TH" /> Th</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="FR" /> Fr</label>
-                                                    <label class="cwoc-inline-label-sm"><input type="checkbox" value="SA" /> Sa</label>
-                                                </div>
+                                                <!-- Day circles are built by cwocFillDayPills() (shared-alarms.js), same as independent alarms -->
+                                                <div id="recurrenceByDay" class="cwoc-alarm-days cwoc-alarm-days-fit" style="display:none;"></div>
                                             </div>
                                         </div>
                                     </div>

@@ -4868,6 +4868,141 @@ def migrate_add_badges_table():
             conn.close()
 
 
+# ── Badges: event_date column ───────────────────────────────────────────────
+def migrate_add_badge_event_date():
+    """Add event_date (TEXT, UTC ISO) to badges: the date of the thing
+    (flight, stay, event) that badges are kept until 30 days after.
+    Fully idempotent — checks column existence before adding.
+    """
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(badges)")
+        cols = {row[1] for row in cursor.fetchall()}
+        if "event_date" not in cols:
+            cursor.execute("ALTER TABLE badges ADD COLUMN event_date TEXT")
+            logger.info("Added event_date column to badges table")
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Error in migrate_add_badge_event_date: {str(e)}")
+        raise
+    finally:
+        if conn:
+            conn.close()
+
+
+# ── Badges: un-archive into the Complete section ───────────────────────────
+def migrate_unarchive_badges():
+    """Turn 'archived' badges back into 'completed' so they show in Complete.
+
+    An earlier rule hid finished badges outright (status='archived'). Now every
+    finished badge lives in the Complete section and its time-window dropdown
+    decides how far back to show. completed_at is kept if set, otherwise it is
+    the date of the thing (event_date) or the newest email date + 30 days.
+    Runs once.
+    """
+    from datetime import datetime, timedelta, timezone
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(badges)")
+        cols = {r[1] for r in cursor.fetchall()}
+        event_col = "event_date" if "event_date" in cols else "NULL"
+        cursor.execute(
+            f"SELECT id, completed_at, {event_col}, last_updated_at FROM badges WHERE status = 'archived'"
+        )
+        rows = cursor.fetchall()
+        for badge_id, completed_at, event_date, last_updated_at in rows:
+            if not completed_at:
+                completed_at = event_date
+            if not completed_at and last_updated_at:
+                try:
+                    dt = datetime.fromisoformat(str(last_updated_at).replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    completed_at = (dt + timedelta(days=30)).astimezone(timezone.utc).isoformat()
+                except (ValueError, TypeError):
+                    completed_at = datetime.now(timezone.utc).isoformat()
+            cursor.execute(
+                "UPDATE badges SET status = 'completed', completed_at = ? WHERE id = ?",
+                (completed_at, badge_id),
+            )
+        conn.commit()
+        logger.info(f"[Badges] Un-archived {len(rows)} badge(s) into Complete")
+    except Exception as e:
+        logger.error(f"Error in migrate_unarchive_badges: {str(e)}")
+        raise
+    finally:
+        if conn:
+            conn.close()
+
+
+# ── Badges: purge false positives from the old loose detectors ─────────────
+def migrate_purge_false_positive_badges():
+    """Delete stored badges that the current detectors no longer find.
+
+    Early detectors matched without naming the carrier or requiring a label
+    like "Confirmation #", so ads produced badges. Re-run detection against
+    each badge's source chit and delete any (provider_name, code) that no
+    longer matches, or whose source chit is gone. For kept badges, reset
+    last_updated_at to the email's sent time (reprocessing had made old
+    emails look new). Registered four times in main.py (v1, v2 after the
+    label tightening, v3 after the billing-email exclusion, v4 to backfill
+    event_date); each run is recorded by run_once.
+    """
+    from src.backend.badge_detectors import detect_badges
+    from src.backend.badge_integration import _email_time_utc, _badge_event_date
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(badges)")
+        has_event_date = "event_date" in {r[1] for r in cursor.fetchall()}
+        cursor.execute("SELECT id, chit_id, category, provider_name, code FROM badges")
+        rows = cursor.fetchall()
+        settings_cache = {}
+        removed = 0
+        for row in rows:
+            cursor.execute(
+                "SELECT title, email_subject, email_body_text, email_from, email_date, owner_id FROM chits WHERE id = ?",
+                (row["chit_id"],),
+            )
+            chit = cursor.fetchone()
+            keep = False
+            if chit:
+                owner = chit["owner_id"]
+                if owner not in settings_cache:
+                    cursor.execute("SELECT smart_actions_config FROM settings WHERE user_id = ?", (owner,))
+                    cfg = cursor.fetchone()
+                    settings_cache[owner] = {"smart_actions_config": cfg[0] if cfg else None}
+                matches = detect_badges(dict(chit), settings_cache[owner])
+                keep = any(m["provider_name"] == row["provider_name"] and m["code"] == row["code"] for m in matches)
+            if keep:
+                chit_dict = dict(chit)
+                email_time = _email_time_utc(chit_dict)
+                if email_time:
+                    cursor.execute("UPDATE badges SET last_updated_at = ? WHERE id = ?", (email_time, row["id"]))
+                if has_event_date:
+                    text = (chit_dict.get("email_subject") or chit_dict.get("title") or "") + " " + (chit_dict.get("email_body_text") or "")
+                    event_date = _badge_event_date(row["category"], text, email_time)
+                    cursor.execute("UPDATE badges SET event_date = ? WHERE id = ?", (event_date, row["id"]))
+            else:
+                cursor.execute("DELETE FROM badges WHERE id = ?", (row["id"],))
+                removed += 1
+                logger.info(f"[Badges] Purged false-positive badge {row['provider_name']} {row['code']} (chit {row['chit_id']})")
+        conn.commit()
+        logger.info(f"[Badges] Purge complete: removed {removed} of {len(rows)} badge(s)")
+    except Exception as e:
+        logger.error(f"Error in migrate_purge_false_positive_badges: {str(e)}")
+        raise
+    finally:
+        if conn:
+            conn.close()
+
+
 # ── Location Vault Toggle: migration ───────────────────────────────────────
 
 def migrate_add_location_vault_toggle():

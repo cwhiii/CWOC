@@ -57,11 +57,12 @@ function _initDashboardSidebar() {
     },
     onClockClick: function() { _openClockModal(); },
     onWeatherClick: function(e) {
+      // Click opens the quick modal; Shift+click (or mobile long-press) opens the full page
       if (e && e.shiftKey) {
-        _openWeatherModal();
-      } else {
         storePreviousState();
         window.location.href = '/frontend/html/weather.html';
+      } else {
+        _openWeatherModal();
       }
     },
     onCalculatorClick: function() { cwocToggleCalculator(); },

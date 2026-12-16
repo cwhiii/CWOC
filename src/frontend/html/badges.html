@@ -29,6 +29,19 @@
         .badges-page-layout {
             transition: margin-left 0.3s ease;
             margin-left: 0;
+            /* Dashboard styles-layout.css sets body overflow:hidden, so the
+               badge list scrolls inside its own area below the header. */
+            max-height: calc(100vh - 150px);
+            max-height: calc(100dvh - 150px);
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            padding-bottom: 24px;
+        }
+        @media (max-width: 768px) {
+            .badges-page-layout {
+                max-height: calc(100vh - 110px);
+                max-height: calc(100dvh - 110px);
+            }
         }
         .sidebar.active ~ .settings-panel .badges-page-layout {
             margin-left: 240px;
@@ -303,7 +316,7 @@
             font-style: italic;
         }
 
-        /* ── Recently Completed Section ── */
+        /* ── Complete Section ── */
         .badges-completed-section {
             margin-top: 32px;
             padding-top: 20px;
@@ -421,6 +434,7 @@
 
         <!-- ── Active Badge Categories ── -->
         <div id="badges-categories" style="display:none;">
+            <div id="badges-all-empty" class="badge-empty" style="display:none;">No active badges</div>
 
             <!-- 📦 Package -->
             <div class="badge-category" data-category="Package">
@@ -519,15 +533,15 @@
             </div>
         </div>
 
-        <!-- ── Recently Completed Section ── -->
+        <!-- ── Complete Section ── -->
         <div id="badges-completed" class="badges-completed-section" style="display:none;">
             <div class="badges-completed-header">
                 <span class="badge-category-icon">✅</span>
-                <span class="badges-completed-title">Recently Completed</span>
+                <span class="badges-completed-title">Complete</span>
                 <span class="badges-completed-count" id="completed-count"></span>
             </div>
             <div class="badge-cards" id="cards-completed">
-                <div class="badge-empty">No recently completed badges</div>
+                <div class="badge-empty">No complete badges</div>
             </div>
         </div>
 
