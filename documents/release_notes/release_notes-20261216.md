@@ -1,4 +1,6 @@
 # Release Notes — 2026-12-16
+## cwoc_server-20261216_0936
+Omni View: Blocked tasks no longer show in On Deck. Web, mobile and app.
 ## cwoc_server-20261216_0932
 Omni View: both columns now scroll all the way down with an em of empty space below the last item. Web and mobile.
 ## cwoc_server-20261216_0929

@@ -50,7 +50,7 @@ var _omniSectionMeta = {
     events_weather: { label: "Events & Weather", icon: "🗓🌤", description: "Today's timed events and the weather side by side." },
     chrono: { label: "Chrono Anchored", icon: "⏰", description: "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence." },
     reminders: { label: "Reminders", icon: "📢", description: "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until you press ✔; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence." },
-    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates." },
+    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks, tasks with unfinished prerequisites, and tasks with a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates." },
     soon: { label: "Soon", icon: "🗓", description: "Tasks due after today (and habits not due today) inside the Timeline you picked." },
     email: { label: "Email", icon: "📧", description: "Your newest unread inbox emails from every account." },
     pinned_notes: { label: "Pinned Notes", icon: "📝", description: "Pinned chits with a note that don't appear in another section." },
@@ -496,6 +496,8 @@ function _omniDeduplicateChits(filteredChits, opts) {
                 sortDate = e || s; // a task with only a Start still counts as dated
             }
         }
+        // Blocked tasks can't be worked on, so they stay off On Deck (like ones with unfinished prerequisites)
+        if (onDeck && chit.status === 'Blocked') onDeck = false;
         if (onDeck && isTask && _omniHasUnfinishedPrereq(chit, chitsById)) onDeck = false;
         if (!onDeck) return;
         seen.add(dedupId);

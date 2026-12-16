@@ -703,7 +703,7 @@ class OmniViewViewModel @Inject constructor(
             OmniSectionType.HST_TEMP_STRIP -> "The HST strip timeline with a temperature colour strip under it."
             OmniSectionType.CHRONO_ANCHORED -> "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence."
             OmniSectionType.REMINDERS -> "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until completed; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence."
-            OmniSectionType.ON_DECK -> "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates."
+            OmniSectionType.ON_DECK -> "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks, tasks with unfinished prerequisites, and tasks with a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates."
             OmniSectionType.SOON -> "Tasks due after today (and habits not due today) inside the Timeline you picked."
             OmniSectionType.EMAIL -> "Your newest unread inbox emails from every account."
             OmniSectionType.PINNED_NOTES -> "Pinned chits with a note that don't appear in another section."

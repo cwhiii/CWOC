@@ -247,6 +247,8 @@ object OmniDeduplicationEngine {
                     sortDate = parseStoredDateTime(chit.endDatetime) ?: start // a task with only a Start still counts as dated
                 }
             }
+            // Blocked tasks can't be worked on, so they stay off On Deck (like ones with unfinished prerequisites)
+            if (chit.status == "Blocked") onDeckEligible = false
             if (onDeckEligible && isTask && hasUnfinishedPrerequisite(chit, allById)) onDeckEligible = false
             if (!onDeckEligible) return@forEach
             seen.add(chit.id)
