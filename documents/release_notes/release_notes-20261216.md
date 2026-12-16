@@ -1,4 +1,10 @@
 # Release Notes — 2026-12-16
+## cwoc_server-20261216_0932
+Omni View: both columns now scroll all the way down with an em of empty space below the last item. Web and mobile.
+## cwoc_server-20261216_0929
+Omni View: the On Deck toggle is now "Undated" (on = show tasks without dates, on by default; tooltip "Show the ones without dates"). Web, mobile and app.
+## cwoc_server-20261216_0926
+Omni View: Chrono Anchored shows the time on the 1 hr and Day timelines, the day and time on Week, and just the date on Month and Year. Section explanations now appear only when hovering (or long-pressing on the app) a section's header, not the whole section. Web, mobile and app.
 ## cwoc_server-20261216_0922
 Omni View: a repeating reminder now shows only its soonest occurrence (Chrono Anchored still shows every occurrence); On Deck is ordered habits first, then dated tasks soonest to latest, then undated ones; the On Deck header has a Dated toggle (alarm day-circle style) that hides tasks without dates; hovering any section (long-press on the app) explains what it holds. Web, mobile and app.
 ## cwoc_server-20261216_0900

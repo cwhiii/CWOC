@@ -323,8 +323,9 @@ fun OmniViewScreen(
                             item(key = "chrono_empty") { OmniEmptySection("chrono anchored") }
                         } else {
                             items(chronoAnchored, key = { "chrono_${it.id}" }) { chit ->
-                                OmniChronoCard(
+                                                                OmniChronoCard(
                                     chit = chit,
+                                    windowId = timelineWindow,
                                     colorMode = colorMode,
                                     onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
@@ -418,12 +419,7 @@ private fun OmniSectionHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            // Long-press explains what the section holds (the app's version of hover text)
-            .combinedClickable(
-                onClick = {},
-                onLongClick = { Toast.makeText(context, description, Toast.LENGTH_LONG).show() }
-            ),
+                        .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -432,7 +428,12 @@ private fun OmniSectionHeader(
                     color = OmniColors.HeaderBg,
                     shape = RoundedCornerShape(20.dp)
                 )
-                .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(20.dp))
+                                .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(20.dp))
+                // Long-press the header pill to see what the section holds (the app's hover text)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = { Toast.makeText(context, description, Toast.LENGTH_LONG).show() }
+                )
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
@@ -454,7 +455,7 @@ private fun OmniSectionHeader(
         // On Deck: "Dated" toggle (alarm day-circle colours; long-press: "Hide the ones without dates")
         if (onDatedOnlyChange != null) {
             OmniDatedToggle(
-                on = datedOnly,
+                on = !datedOnly,
                 onToggle = { onDatedOnlyChange(!datedOnly) },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
@@ -477,13 +478,13 @@ private fun OmniDatedToggle(on: Boolean, onToggle: () -> Unit, modifier: Modifie
             .border(1.dp, if (on) AlarmDayColors.OnBorder else AlarmDayColors.OffBorder, RoundedCornerShape(50))
             .combinedClickable(
                 onClick = onToggle,
-                onLongClick = { Toast.makeText(context, "Hide the ones without dates", Toast.LENGTH_SHORT).show() }
+                onLongClick = { Toast.makeText(context, "Show the ones without dates", Toast.LENGTH_SHORT).show() }
             )
             .padding(horizontal = 12.dp)
-            .semantics { contentDescription = "Dated: hide the ones without dates, ${if (on) "on" else "off"}" }
+            .semantics { contentDescription = "Undated: show the ones without dates, ${if (on) "on" else "off"}" }
     ) {
         Text(
-            text = "Dated",
+            text = "Undated",
             fontSize = 14.sp,
             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
             color = if (on) AlarmDayColors.OnText else AlarmDayColors.OffText
@@ -514,7 +515,6 @@ private fun OmniHstBar(
         }
     }
 
-    val hstContext = LocalContext.current
     val showChits = hstMode == "chits" || hstMode == "both"
 
     Box(
@@ -524,10 +524,7 @@ private fun OmniHstBar(
             .clip(RoundedCornerShape(6.dp))
             .background(OmniColors.Parchment)
             .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(6.dp))
-            .combinedClickable(
-                onClick = onBarClick,
-                onLongClick = { Toast.makeText(hstContext, OmniViewViewModel.sectionDescription(OmniSectionType.HST), Toast.LENGTH_LONG).show() }
-            )
+            .clickable(onClick = onBarClick)
     ) {
         // Fill gradient
         Box(
@@ -611,7 +608,6 @@ private fun OmniWeatherBar(
     data: OmniWeatherData?,
     onClick: () -> Unit
 ) {
-    val weatherContext = LocalContext.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -622,10 +618,7 @@ private fun OmniWeatherBar(
                 )
             )
             .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(6.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = { Toast.makeText(weatherContext, OmniViewViewModel.sectionDescription(OmniSectionType.WEATHER), Toast.LENGTH_LONG).show() }
-            )
+            .clickable(onClick = onClick)
             .padding(8.dp)
     ) {
         if (data == null) {
@@ -713,6 +706,7 @@ private fun OmniWeatherStrip(data: OmniWeatherData) {
 @Composable
 private fun OmniChronoCard(
     chit: ChitEntity,
+    windowId: String,
     colorMode: String,
     onClick: () -> Unit
 ) {
@@ -732,7 +726,7 @@ private fun OmniChronoCard(
         // Time column (start, else due, else point in time)
                 val chronoTime = chit.startDatetime ?: chit.dueDatetime ?: chit.pointInTime
         Text(
-            text = if (chit.allDay) "All day" else omniTimeLabel(chronoTime),
+                        text = omniChronoLabel(chit, chronoTime, windowId),
             fontSize = 12.sp,
             color = textColor.copy(alpha = 0.8f),
             modifier = Modifier.width(70.dp)
@@ -801,6 +795,26 @@ private fun OmniTimelineWindowSelector(selected: String, onSelect: (String) -> U
 /** Red border on overdue tasks (same red as the web's overdue border). */
 private fun Modifier.omniLateBorder(isLate: Boolean): Modifier =
     if (isLate) this.border(2.dp, OmniColors.PastBadgeBorder, RoundedCornerShape(6.dp)) else this
+
+/**
+ * Chrono Anchored time label by timeline: 1 hr / Day show the time (All day for all-day events),
+ * Week shows the day and the time, Month and Year show the date with no time.
+ */
+private fun omniChronoLabel(chit: ChitEntity, datetime: String?, windowId: String): String {
+    val start = parseStoredDateTime(datetime) ?: return if (chit.allDay) "All day" else "—"
+    val locale = java.util.Locale.getDefault()
+    return when (windowId) {
+        OmniDeduplicationEngine.WINDOW_WEEK -> {
+            val day = start.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale)
+            if (chit.allDay) day else day + " " + DateUtils.formatDisplayTime(datetime!!)
+        }
+        OmniDeduplicationEngine.WINDOW_MONTH, OmniDeduplicationEngine.WINDOW_YEAR -> {
+            val pattern = if (start.year == LocalDate.now().year) "MMM d" else "MMM d, yyyy"
+            start.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+        }
+        else -> if (chit.allDay) "All day" else DateUtils.formatDisplayTime(datetime!!)
+    }
+}
 
 /** Time of day for a stored datetime; other days get a short weekday in front (week/month/year windows). */
 private fun omniTimeLabel(datetime: String?): String {

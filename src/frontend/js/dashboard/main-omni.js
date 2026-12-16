@@ -50,7 +50,7 @@ var _omniSectionMeta = {
     events_weather: { label: "Events & Weather", icon: "🗓🌤", description: "Today's timed events and the weather side by side." },
     chrono: { label: "Chrono Anchored", icon: "⏰", description: "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence." },
     reminders: { label: "Reminders", icon: "📢", description: "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until you press ✔; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence." },
-    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Dated toggle to hide tasks without dates." },
+    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates." },
     soon: { label: "Soon", icon: "🗓", description: "Tasks due after today (and habits not due today) inside the Timeline you picked." },
     email: { label: "Email", icon: "📧", description: "Your newest unread inbox emails from every account." },
     pinned_notes: { label: "Pinned Notes", icon: "📝", description: "Pinned chits with a note that don't appear in another section." },
@@ -289,19 +289,19 @@ function _omniGetDatedOnly() {
 function _buildOmniDatedToggle() {
     var pill = document.createElement('label');
     pill.className = 'cwoc-alarm-day omni-dated-toggle';
-    pill.title = 'Hide the ones without dates';
+    pill.title = 'Show the ones without dates';
     var cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.className = 'cwoc-alarm-day-cb';
-    cb.checked = _omniGetDatedOnly();
+    cb.checked = !_omniGetDatedOnly(); // on = show the ones without dates (stored value: 1 = hide them)
     pill.classList.toggle('cwoc-alarm-day-on', cb.checked);
     cb.addEventListener('change', function() {
-        try { localStorage.setItem(_omniDatedOnlyKey, cb.checked ? '1' : '0'); } catch (e) { console.error('[OmniDated] could not save', e); }
+        try { localStorage.setItem(_omniDatedOnlyKey, cb.checked ? '0' : '1'); } catch (e) { console.error('[OmniDated] could not save', e); }
         pill.classList.toggle('cwoc-alarm-day-on', cb.checked);
         if (typeof displayChits === 'function') displayChits();
     });
     pill.appendChild(cb);
-    pill.appendChild(document.createTextNode('Dated'));
+    pill.appendChild(document.createTextNode('Undated'));
     // The header is clickable-neutral; keep clicks from reaching anything behind it
     pill.addEventListener('click', function(e) { e.stopPropagation(); });
     return pill;
@@ -897,6 +897,7 @@ function _renderOmniChrono(contentEl, chronoItems, viSettings) {
 
     activeItems.forEach(function(item) {
         var cardEl = _buildItineraryEvent(item.chit, viSettings, { isPast: item.isPast });
+        _omniSetChronoTimeLabel(cardEl, item);
 
         // Add time-until badge
         var badge = item.allDay ? null : _buildTimeUntilBadge(item.start, now);
@@ -914,6 +915,26 @@ function _renderOmniChrono(contentEl, chronoItems, viSettings) {
     }, 60000);
 }
 
+/**
+ * Chrono Anchored time label by timeline: 1 hr / Day show the time (as the card already does),
+ * Week shows the day and the time, Month and Year show the date with no time.
+ */
+function _omniSetChronoTimeLabel(cardEl, item) {
+    var windowId = _omniGetWindow();
+    if (windowId === 'hour' || windowId === 'day') return;
+    var timeCol = cardEl.querySelector('.time-column');
+    if (!timeCol || !item.start) return;
+    var start = item.start;
+    if (windowId === 'week') {
+        var dayName = start.toLocaleDateString(undefined, { weekday: 'short' });
+        var timeText = item.allDay ? '' : ' ' + ((typeof formatTime === 'function') ? formatTime(start) : start.toTimeString().slice(0, 5));
+        timeCol.textContent = dayName + timeText;
+    } else {
+        var dateOpts = { month: 'short', day: 'numeric' };
+        if (start.getFullYear() !== new Date().getFullYear()) dateOpts.year = 'numeric';
+        timeCol.textContent = start.toLocaleDateString(undefined, dateOpts);
+    }
+}
 /**
  * Builds a time-until badge element for a given start time.
  * Format: "now" (within 5 min), "in Xm" (under 60 min), "in Xh Ym" (over 60 min)

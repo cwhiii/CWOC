@@ -33,6 +33,7 @@
 .omni-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
+    grid-template-rows: minmax(0, 1fr); /* the row is exactly the visible height, so each column scrolls inside it */
     gap: 10px;
     width: 100%;
     flex: 1;
@@ -65,13 +66,18 @@
     overscroll-behavior: contain;
     min-height: 0;
     padding: 0;
-    padding-bottom: 20px;
     scrollbar-width: none;
     -ms-overflow-style: none;
 }
 
 .omni-col::-webkit-scrollbar {
     display: none;
+}
+/* An em of dead space after the last item: a real flex item, so every browser counts it
+   in the scrollable area (bottom padding on a flex scroll container is not reliable) */
+.omni-col::after {
+    content: "";
+    flex: 0 0 1em;
 }
 
 .omni-col-left,
@@ -82,6 +88,7 @@
 
 .omni-section {
     margin-bottom: 0;
+    flex-shrink: 0; /* never squeezed to fit; the column scrolls instead */
 }
 
 .omni-section-full {
