@@ -676,3 +676,25 @@
     border-top: 1px solid #8b4513;
     z-index: 0;
 }
+
+/* ── Timeline window control (sidebar, above Order): 1 hr / Day / Week / Month / Year ── */
+.omni-window-btns {
+    display: flex;
+    gap: 3px;
+}
+.omni-window-btns .action-button {
+    flex: 1 1 0;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 6px 2px;
+    font-size: 0.8em;
+}
+.omni-window-btns .action-button.active {
+    background-color: ivory;
+    color: #3b1f0a;
+}
+/* Reminders: greyed before their time, lit after */
+.reminder-card.omni-reminder-active {
+    font-weight: 600;
+}

@@ -1,5 +1,6 @@
 package com.cwoc.app.ui.screens.omni
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cwoc.app.data.local.entity.ChitEntity
@@ -10,6 +11,8 @@ import com.cwoc.app.domain.omni.OmniDeduplicationEngine
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -90,6 +93,7 @@ data class OmniLayoutConfig(
 
 @HiltViewModel
 class OmniViewViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val chitRepository: ChitRepository,
     private val settingsRepository: SettingsRepository,
     private val apiService: CwocApiService
@@ -133,6 +137,14 @@ class OmniViewViewModel @Inject constructor(
         .map { raw -> filterOmniEmails(raw) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // Overdue tasks (red border) and the timeline window (1 hr / Day / Week / Month / Year)
+    private val _lateIds = MutableStateFlow<Set<String>>(emptySet())
+    val lateIds: StateFlow<Set<String>> = _lateIds.asStateFlow()
+    private val prefs = context.getSharedPreferences("omni_view_prefs", Context.MODE_PRIVATE)
+    private val _timelineWindow = MutableStateFlow(
+        prefs.getString("timeline_window", OmniDeduplicationEngine.WINDOW_DAY) ?: OmniDeduplicationEngine.WINDOW_DAY
+    )
+    val timelineWindow: StateFlow<String> = _timelineWindow.asStateFlow()
     private val _pinnedAll = MutableStateFlow<List<ChitEntity>>(emptyList())
     val pinnedAll: StateFlow<List<ChitEntity>> = _pinnedAll.asStateFlow()
 
@@ -168,6 +180,11 @@ class OmniViewViewModel @Inject constructor(
 
     // ─── Public actions ─────────────────────────────────────────────────────
 
+    /** Sets how far ahead every section looks and remembers it. */
+    fun setTimelineWindow(windowId: String) {
+        _timelineWindow.value = windowId
+        prefs.edit().putString("timeline_window", windowId).apply()
+    }
     fun emailNextPage() {
         _emailPage.value = _emailPage.value + 1
     }
@@ -276,8 +293,28 @@ class OmniViewViewModel @Inject constructor(
                         }
                     }
 
+                    // One time after the Omni layout redesign: drop the saved layout so the new default
+                    // applies (the server clears it too; this covers a copy already stored on the phone)
+                    if (!prefs.getBoolean("omni_layout_reset_2026_12", false)) {
+                        prefs.edit().putBoolean("omni_layout_reset_2026_12", true).apply()
+                        try {
+                            settingsRepository.update(settings.copy(omniLayout = null))
+                        } catch (_: Exception) {
+                            // Falls back to the default below either way
+                        }
+                        _sections.value = defaultSections()
+                        return@launch
+                    }
                     // Parse omni layout
                     val layoutJson = settings.omniLayout
+                    // The Settings layout editor saves zones ({fullWidth, leftColumn, rightColumn, unused})
+                    if (!layoutJson.isNullOrBlank() && layoutJson.trimStart().startsWith("{")) {
+                        val zoned = parseZonedLayout(layoutJson)
+                        if (zoned != null) {
+                            _sections.value = zoned
+                            return@launch
+                        }
+                    }
                     if (!layoutJson.isNullOrBlank() && layoutJson != "null") {
                         val type = object : TypeToken<List<OmniLayoutConfig>>() {}.type
                         val configs: List<OmniLayoutConfig> = gson.fromJson(layoutJson, type)
@@ -303,6 +340,44 @@ class OmniViewViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Reads the zone format saved by the Settings layout editor: Full Width, then Left Column,
+     * then Right Column sections are shown in that order; Unused sections are hidden.
+     * Returns null when the JSON is not in that format.
+     */
+    private fun parseZonedLayout(json: String): List<OmniSection>? {
+        return try {
+            val obj = org.json.JSONObject(json)
+            if (!obj.has("fullWidth") && !obj.has("leftColumn") && !obj.has("rightColumn")) return null
+            val hideWhenEmpty = obj.optJSONObject("hideWhenEmpty")
+            val result = mutableListOf<OmniSection>()
+            fun add(id: String, visible: Boolean) {
+                val type = idToSectionType(id) ?: return
+                if (result.any { it.type == type }) return
+                result.add(
+                    OmniSection(
+                        type = type,
+                        visible = visible,
+                        order = result.size,
+                        // Reminders must always hide when empty
+                        hideWhenEmpty = if (type == OmniSectionType.REMINDERS) true else (hideWhenEmpty?.optBoolean(id, true) ?: true)
+                    )
+                )
+            }
+            listOf("fullWidth", "leftColumn", "rightColumn").forEach { key ->
+                val arr = obj.optJSONArray(key) ?: return@forEach
+                for (i in 0 until arr.length()) add(arr.getString(i), true)
+            }
+            obj.optJSONArray("unused")?.let { arr ->
+                for (i in 0 until arr.length()) add(arr.getString(i), false)
+            }
+            // Sections the saved layout does not mention stay available but hidden
+            OmniSectionType.values().forEach { type -> add(sectionTypeToId(type), false) }
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
     /**
      * Fetches weather data from the server for the Omni Weather section.
      * Uses the first saved location's forecast.
@@ -393,29 +468,34 @@ class OmniViewViewModel @Inject constructor(
      */
     private fun observeChits() {
         viewModelScope.launch {
-            chitRepository.getAllNonDeletedLight().collect { allChits ->
+            // Recomputed when chits change, the timeline window changes, or the layout changes
+            // (pinned chits and Soon depend on which sections are shown)
+            combine(
+                chitRepository.getAllNonDeletedLight(),
+                _timelineWindow,
+                _sections
+            ) { allChits, windowId, sections -> Triple(allChits, windowId, sections) }.collect { (allChits, windowId, sections) ->
                 val now = Instant.now()
                 val zone = ZoneId.systemDefault()
-
                 // Filter out archived and snoozed chits (equivalent to web's filteredChits)
                 val activeChits = allChits.filter { chit ->
                     !chit.archived && !isSnoozed(chit, now)
                 }
-
                 // Get weekStartDay from settings for habit period calculation
                 val weekStartDay = try {
                     settingsRepository.get()?.weekStartDay
                 } catch (_: Exception) {
                     null
                 }
-
-                // Run the deduplication engine — identical logic to web's _omniDeduplicateChits
+                val visibleIds = sections.filter { it.visible }.map { sectionTypeToId(it.type) }.toSet()
+                // Run the deduplication engine (same rules as the web's _omniDeduplicateChits)
                 val deduped = OmniDeduplicationEngine.deduplicate(
                     filteredChits = activeChits,
                     allChits = allChits,
-                    weekStartDay = weekStartDay
+                    weekStartDay = weekStartDay,
+                    visible = visibleIds,
+                    windowId = windowId
                 )
-
                 _reminders.value = deduped.reminders
                 _rawEmailChits.value = deduped.email
                 _chronoAnchored.value = deduped.chrono
@@ -423,16 +503,13 @@ class OmniViewViewModel @Inject constructor(
                 _soon.value = deduped.soon
                 _pinnedNotes.value = deduped.pinnedNotes
                 _pinnedChecklists.value = deduped.pinnedChecklists
-
+                _pinnedAll.value = deduped.pinnedAll
+                _lateIds.value = deduped.lateIds
                 // HST items use their own filter (visual timeline, not a content section)
                 _hstItems.value = filterHstItems(activeChits, now, zone)
-
-                // Pinned All is a combined view (not part of deduplication)
-                _pinnedAll.value = filterPinnedAll(activeChits)
             }
         }
     }
-
     /**
      * HST Items: chits with startDatetime today, positioned on the 24-hour timeline.
      * This is a visual overlay, not a content section — it doesn't participate in deduplication.
@@ -470,15 +547,6 @@ class OmniViewViewModel @Inject constructor(
                 color = chit.color
             )
         }.sortedBy { it.positionPercent }
-    }
-
-    /**
-     * Pinned All: all pinned chits regardless of type, sorted by modified date.
-     * This is a combined view section, not part of the deduplication algorithm.
-     */
-    private fun filterPinnedAll(chits: List<ChitEntity>): List<ChitEntity> {
-        return chits.filter { it.pinned }
-            .sortedByDescending { it.modifiedDatetime }
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -567,14 +635,14 @@ class OmniViewViewModel @Inject constructor(
             OmniSection(OmniSectionType.WEATHER, visible = true, order = 1, hideWhenEmpty = true),
             OmniSection(OmniSectionType.HST_WEATHER, visible = false, order = 2, hideWhenEmpty = true),
             OmniSection(OmniSectionType.HST_TEMP_STRIP, visible = false, order = 3, hideWhenEmpty = true),
-            OmniSection(OmniSectionType.CHRONO_ANCHORED, visible = true, order = 4, hideWhenEmpty = true),
-            OmniSection(OmniSectionType.REMINDERS, visible = true, order = 5, hideWhenEmpty = true),
-            OmniSection(OmniSectionType.ON_DECK, visible = true, order = 6),
-            OmniSection(OmniSectionType.SOON, visible = true, order = 7),
-            OmniSection(OmniSectionType.EMAIL, visible = true, order = 8, hideWhenEmpty = true),
-            OmniSection(OmniSectionType.PINNED_NOTES, visible = true, order = 9),
-            OmniSection(OmniSectionType.PINNED_CHECKLISTS, visible = true, order = 10),
-            OmniSection(OmniSectionType.PINNED_ALL, visible = false, order = 11)
+            OmniSection(OmniSectionType.ON_DECK, visible = true, order = 4, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.CHRONO_ANCHORED, visible = true, order = 5, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.EMAIL, visible = true, order = 6, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.REMINDERS, visible = true, order = 7, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.PINNED_ALL, visible = true, order = 8, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.SOON, visible = false, order = 9, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.PINNED_NOTES, visible = false, order = 10, hideWhenEmpty = true),
+            OmniSection(OmniSectionType.PINNED_CHECKLISTS, visible = false, order = 11, hideWhenEmpty = true)
         )
 
         fun sectionTypeToId(type: OmniSectionType): String = when (type) {
@@ -620,7 +688,7 @@ class OmniViewViewModel @Inject constructor(
             OmniSectionType.EMAIL -> "Email"
             OmniSectionType.PINNED_NOTES -> "Pinned Notes"
             OmniSectionType.PINNED_CHECKLISTS -> "Pinned Checklists"
-            OmniSectionType.PINNED_ALL -> "Pinned All"
+            OmniSectionType.PINNED_ALL -> "Pinned Chits"
         }
     }
 

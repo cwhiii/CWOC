@@ -8,16 +8,17 @@ import com.cwoc.app.domain.recurrence.RecurrenceRule
 import com.cwoc.app.util.parseStoredDateTime
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
-import java.time.Instant
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 /**
  * Result of deduplication — each chit appears in at most one section.
- * Mirrors the web's _omniDeduplicateChits() return structure exactly.
+ * Mirrors the web's _omniDeduplicateChits() return structure.
+ *
+ * Repeating chits appear as copies whose id is "<chitId>_v_<date>" (see [realChitId]).
  */
 data class DeduplicatedSections(
     val reminders: List<ChitEntity>,
@@ -26,96 +27,103 @@ data class DeduplicatedSections(
     val onDeck: List<ChitEntity>,
     val soon: List<ChitEntity>,
     val pinnedNotes: List<ChitEntity>,
-    val pinnedChecklists: List<ChitEntity>
+    val pinnedChecklists: List<ChitEntity>,
+    /** Pinned Chits: any pinned chit not placed in another section. */
+    val pinnedAll: List<ChitEntity>,
+    /** Ids of overdue tasks (shown with the red/late border). */
+    val lateIds: Set<String>
 )
 
+/** The chit id behind a repeating-chit copy ("<id>_v_<date>"), or the id itself. */
+fun realChitId(id: String): String = id.substringBefore("_v_")
+
 /**
- * Pure utility object that assigns chits to Omni View sections in priority order,
- * ensuring no chit appears in more than one section.
+ * Assigns chits to Omni View sections. A chit appears in exactly one section; the
+ * first rule that matches wins, and the Pinned sections have the lowest priority.
+ * Port of the web's _omniDeduplicateChits() in main-omni.js:
  *
- * This is a line-for-line port of the web's _omniDeduplicateChits() function
- * from main-omni.js. The algorithm is:
+ *   1. Email chits → Email
+ *   2. Habits: due today → On Deck; due later inside the window → Soon (On Deck when Soon is hidden)
+ *   3. Point in Time (unfinished) → Reminders: past ones always, future ones inside the window
+ *   4. Status = none with Start/End → Chrono Anchored (not yet ended, starting inside the window;
+ *      all-day first)
+ *   5. Tasks: unfinished Status, no unfinished prerequisite, and (no date, or Due inside the window
+ *      or late, or Start has arrived); plus status-less chits with a Due date → On Deck
+ *      (Soon holds the ones due after today when shown)
+ *   6. Any pinned chit not placed above → Pinned Chits / Pinned Notes / Pinned Checklists
  *
- *   0. Separate reminder chits (notification=true, not complete, not archived):
- *      - point_in_time is today → Reminders
- *      - pinned=true → Reminders (regardless of date)
- *   1. Separate email chits → email section only
- *   2. Categorize remaining into itinerary buckets:
- *      - Habits: due today → On Deck, active but not due today → Soon
- *      - Non-habits:
- *        - All-day events today → On Deck
- *        - Timed events today → Chrono Anchored
- *        - Due today with specific time → Chrono Anchored
- *        - Due today (no specific time) → On Deck
- *        - Due this week (not today) → Soon
- *   3. Track all chit IDs placed in steps 0-2
- *   4. For pinned chits NOT already placed:
- *      - Has checklist items → Pinned Checklists
- *      - Otherwise → Pinned Notes
- *   5. Each chit appears in exactly one section
+ * "Unfinished" = any Status except Complete and Rejected. Repeating chits are expanded over
+ * today..window end first.
  */
 object OmniDeduplicationEngine {
-
     private val gson = Gson()
     private val habitPeriodCalculator = HabitPeriodCalculator()
 
+    private val PRIORITY_ORDER = listOf("High", "Medium", "Low")
+    private val SEVERITY_ORDER = listOf("Critical", "Major", "Normal", "Minor")
+
+    /** Timeline window ids, as stored by the sidebar/drawer control. */
+    const val WINDOW_HOUR = "hour"
+    const val WINDOW_DAY = "day"
+    const val WINDOW_WEEK = "week"
+    const val WINDOW_MONTH = "month"
+    const val WINDOW_YEAR = "year"
+
+    /** End of the timeline window (1 hr = next hour, Day = end of today, others = N days from today's start). */
+    fun windowEnd(now: LocalDateTime, windowId: String): LocalDateTime {
+        val todayStart = now.toLocalDate().atStartOfDay()
+        return when (windowId) {
+            WINDOW_HOUR -> now.plusHours(1)
+            WINDOW_WEEK -> todayStart.plusDays(7)
+            WINDOW_MONTH -> todayStart.plusDays(30)
+            WINDOW_YEAR -> todayStart.plusDays(365)
+            else -> todayStart.plusDays(1).minusNanos(1)
+        }
+    }
+
+    private fun windowDays(windowId: String): Int = when (windowId) {
+        WINDOW_WEEK -> 7
+        WINDOW_MONTH -> 30
+        WINDOW_YEAR -> 365
+        else -> 1
+    }
+
+    /** A task heading for On Deck / Soon, with the date it sorts by. */
+    private data class DeckItem(val chit: ChitEntity, val sortDate: LocalDateTime?, val late: Boolean)
+
     /**
-     * Assigns chits into deduplicated sections. Each chit appears in at most one section.
-     * This is a direct port of the web's _omniDeduplicateChits(filteredChits).
-     *
      * @param filteredChits Pre-filtered chits (active, non-snoozed — equivalent to web's filteredChits).
-     * @param allChits All non-deleted chits (used for email section which bypasses sidebar filters).
+     * @param allChits All non-deleted chits (email section and prerequisites bypass sidebar filters).
      * @param weekStartDay The user's week_start_day setting for habit period calculation.
-     * @return [DeduplicatedSections] with each chit placed in at most one section.
+     * @param visible Ids of the sections currently shown (null = all); decides where pinned chits go
+     *                and whether Soon is used.
+     * @param windowId Timeline window (see WINDOW_*), default day.
      */
     fun deduplicate(
         filteredChits: List<ChitEntity>,
         allChits: List<ChitEntity>,
-        weekStartDay: String? = null
+        weekStartDay: String? = null,
+        visible: Set<String>? = null,
+        windowId: String = WINDOW_DAY
     ): DeduplicatedSections {
-        val reminders = mutableListOf<ChitEntity>()
         val email = mutableListOf<ChitEntity>()
-        val chrono = mutableListOf<ChitEntity>()
         val onDeck = mutableListOf<ChitEntity>()
         val soon = mutableListOf<ChitEntity>()
         val pinnedNotes = mutableListOf<ChitEntity>()
         val pinnedChecklists = mutableListOf<ChitEntity>()
-
+        val pinnedAll = mutableListOf<ChitEntity>()
+        val lateIds = mutableSetOf<String>()
         val placedIds = mutableSetOf<String>()
 
         val now = LocalDateTime.now()
-        val zone = ZoneId.systemDefault()
-        val nowInstant = now.atZone(zone).toInstant()
         val today = now.toLocalDate()
-        val todayStart = today.atStartOfDay(zone).toInstant()
-        val todayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().minusMillis(1)
+        val todayStart = today.atStartOfDay()
+        val todayEnd = today.plusDays(1).atStartOfDay().minusNanos(1)
+        val windowEnd = windowEnd(now, windowId)
+        val windowDays = windowDays(windowId)
+        val allById = allChits.associateBy { it.id }
 
-        // End of week (7 days from today start)
-        val weekEnd = today.plusDays(7)
-
-        // ── Step 0: Separate reminder chits (today + all pinned reminders) ───────
-        // Web: if (chit.notification && chit.status !== 'Complete' && !chit.archived)
-        //      if (isToday || chit.pinned) → reminders
-        filteredChits.forEach { chit ->
-            if (chit.notification == true && chit.status != "Complete" && !chit.archived) {
-                var isToday = false
-                val pit = chit.pointInTime
-                if (!pit.isNullOrBlank()) {
-                    val pitDate = parseToLocalDate(pit, zone)
-                    if (pitDate != null && pitDate == today) {
-                        isToday = true
-                    }
-                }
-                // Show if reminder is for today OR if it's pinned
-                if (isToday || chit.pinned) {
-                    reminders.add(chit)
-                    placedIds.add(chit.id)
-                }
-            }
-        }
-
-        // ── Step 1: Separate email chits ────────────────────────────────────────
-        // Web uses the GLOBAL chits array for emails — sidebar filters should not exclude emails
+        // ── Step 1: Email chits (global list: sidebar filters do not exclude emails) ──
         allChits.forEach { chit ->
             if (!chit.emailMessageId.isNullOrBlank()) {
                 email.add(chit)
@@ -123,37 +131,15 @@ object OmniDeduplicationEngine {
             }
         }
 
-        // ── Step 2: Categorize remaining into itinerary buckets ─────────────────
-
-        // Process habits first (same logic as web's displayItineraryView)
-        // Web: var habitChits = _originalChits.filter(c => c.habit === true && c.status !== 'Complete' && c.status !== 'Rejected')
-        val habitChits = allChits.filter { c ->
-            c.habit && c.status != "Complete" && c.status != "Rejected"
-        }
-
-        habitChits.forEach { chit ->
+        // ── Step 2: Habits ──────────────────────────────────────────────────
+        allChits.filter { it.habit && it.status != "Complete" && it.status != "Rejected" }.forEach { chit ->
             if (chit.id in placedIds) return@forEach
-
-            // Web: var goal = chit.habit_goal || 1;
             val goal = chit.habitGoal ?: 1
-            // Web: var success = chit.habit_success || 0;
             val success = chit.habitSuccess ?: 0
-            // Skip completed habits
             if (success >= goal) return@forEach
-
-            // Calculate days left in cycle
-            // Web: var rule = chit.recurrence_rule;
-            //      var freq = (rule && rule.freq) ? rule.freq : 'DAILY';
-            //      var interval = (rule && rule.interval) ? rule.interval : 1;
             val rule = parseRecurrenceRule(chit.recurrenceRule)
             val freq = rule?.freq?.uppercase() ?: "DAILY"
             val interval = (rule?.interval ?: 1).coerceAtLeast(1)
-
-            // Web: var daysInCycle = 1;
-            //      if (freq === 'DAILY') daysInCycle = 1 * interval;
-            //      else if (freq === 'WEEKLY') daysInCycle = 7 * interval;
-            //      else if (freq === 'MONTHLY') daysInCycle = 30 * interval;
-            //      else if (freq === 'YEARLY') daysInCycle = 365 * interval;
             val daysInCycle = when (freq) {
                 "DAILY" -> 1 * interval
                 "WEEKLY" -> 7 * interval
@@ -161,22 +147,9 @@ object OmniDeduplicationEngine {
                 "YEARLY" -> 365 * interval
                 else -> 1
             }
-
-            // Web: var currentPeriod = (typeof getCurrentPeriodDate === 'function') ? getCurrentPeriodDate(chit) : null;
             val currentPeriod = habitPeriodCalculator.getCurrentPeriodDate(
-                chit.recurrenceRule,
-                chit.startDatetime,
-                weekStartDay,
-                today
+                chit.recurrenceRule, chit.startDatetime, weekStartDay, today
             )
-
-            // Web: var daysLeft = daysInCycle;
-            //      if (currentPeriod) {
-            //          var periodStart = new Date(currentPeriod + 'T00:00:00');
-            //          var elapsed = Math.floor((today - periodStart) / 86400000);
-            //          if (elapsed < 0) return; // Period hasn't started yet
-            //          daysLeft = Math.max(0, daysInCycle - elapsed);
-            //      }
             var daysLeft = daysInCycle
             if (currentPeriod.isNotBlank()) {
                 val periodStart = try {
@@ -190,241 +163,204 @@ object OmniDeduplicationEngine {
                     daysLeft = (daysInCycle - elapsed).coerceAtLeast(0)
                 }
             }
-
-            // Web: if (daysLeft <= 1) → On Deck
-            //      else → Soon
-            if (daysLeft <= 1) {
-                onDeck.add(chit)
-                placedIds.add(chit.id)
-            } else {
-                soon.add(chit)
-                placedIds.add(chit.id)
-            }
-        }
-
-        // Process non-habit chits (same logic as web's displayItineraryView)
-        val seenChitIds = mutableSetOf<String>()
-        seenChitIds.addAll(placedIds)
-        // Pre-seed with habit IDs so they don't get double-processed
-        habitChits.forEach { c -> seenChitIds.add(c.id) }
-
-        // Repeating chits (Point in Time included): use today's occurrence when there is one,
-        // like the web's expandRecurrence in the Omni View
-        val candidates = filteredChits.map { chit ->
-            if (chit.habit || chit.recurrenceRule.isNullOrBlank() || chit.recurrenceRule == "null") chit
-            else todayOccurrence(chit, today) ?: chit
-        }
-        candidates.forEach { chit ->
-            if (chit.id in placedIds) return@forEach
-            // Web: if (chit.habit) return;
-            if (chit.habit) return@forEach
-            // Web: if (chit.status === 'Complete') return;
-            if (chit.status == "Complete") return@forEach
-            // Web: if (chit.email_message_id || chit.email_status) return;
-            if (!chit.emailMessageId.isNullOrBlank() || !chit.emailStatus.isNullOrBlank()) return@forEach
-
-            // Web: Skip virtual recurrence instances not matching today
-            // (Android doesn't have virtual instances in the same way — skip this check)
-
-            // Web: Skip non-recurring chits whose dates are entirely outside today/this week
-            // if (!chit._isVirtual && !chit.recurrence_rule) { ... }
-            if (chit.recurrenceRule.isNullOrBlank() || chit.recurrenceRule == "null") {
-                val hasStart = !chit.startDatetime.isNullOrBlank()
-                val hasDue = !chit.dueDatetime.isNullOrBlank()
-
-                if (hasStart && !hasDue) {
-                    val sd = parseToInstant(chit.startDatetime!!)
-                    val ed = if (!chit.endDatetime.isNullOrBlank()) {
-                        parseToInstant(chit.endDatetime!!)
-                    } else {
-                        sd?.plusMillis(3600000) // +1 hour default
-                    }
-                    if (ed != null && ed.isBefore(todayStart)) return@forEach
-                }
-                if (hasDue && !hasStart) {
-                    val dd = parseToInstant(chit.dueDatetime!!)
-                    if (dd != null && dd.isBefore(todayStart)) return@forEach
-                }
-                if (hasStart && hasDue) {
-                    val sd2 = parseToInstant(chit.startDatetime!!)
-                    val dd2 = parseToInstant(chit.dueDatetime!!)
-                    if (sd2 != null && dd2 != null && sd2.isBefore(todayStart) && dd2.isBefore(todayStart)) return@forEach
-                }
-            }
-
-            // Deduplicate by chit ID
-            if (chit.id in seenChitIds) return@forEach
-            seenChitIds.add(chit.id)
-
-            val isAllDay = chit.allDay
-            val hasStart = !chit.startDatetime.isNullOrBlank()
-            val hasDue = !chit.dueDatetime.isNullOrBlank()
-            val isTask = !chit.status.isNullOrBlank()
-
-            // Point in Time today → Chrono Anchored (a 30-minute block from its time, like the calendar).
-            // Reminder chits were already placed in Reminders (step 0); past ones are hidden like past events.
-            if (!chit.pointInTime.isNullOrBlank() && !hasStart && !hasDue) {
-                val pitInstant = parseToInstant(chit.pointInTime!!)
-                if (pitInstant != null &&
-                    !pitInstant.isBefore(todayStart) && !pitInstant.isAfter(todayEnd) &&
-                    pitInstant.plusMillis(1800000).isAfter(nowInstant)
-                ) {
-                    chrono.add(chit)
-                    placedIds.add(chit.id)
-                }
-                return@forEach
-            }
-            // Web: All-day events today → On Deck
-            if (isAllDay && hasStart) {
-                val startInstant = parseToInstant(chit.startDatetime!!)
-                val endInstant = if (!chit.endDatetime.isNullOrBlank()) {
-                    parseToInstant(chit.endDatetime!!)
-                } else {
-                    startInstant
-                }
-                if (startInstant != null && endInstant != null) {
-                    // Web: if (startDate <= todayEnd && endDate >= today)
-                    if (!startInstant.isAfter(todayEnd) && !endInstant.isBefore(todayStart)) {
-                        onDeck.add(chit)
-                        placedIds.add(chit.id)
-                        return@forEach
-                    }
-                }
-            }
-
-            // Web: Timed events today → Chrono Anchored
-            if (hasStart && !isAllDay) {
-                val startInstant = parseToInstant(chit.startDatetime!!)
-                val endInstant = if (!chit.endDatetime.isNullOrBlank()) {
-                    parseToInstant(chit.endDatetime!!)
-                } else {
-                    startInstant?.plusMillis(3600000) // +1 hour default
-                }
-                if (startInstant != null && endInstant != null) {
-                    // Web: if (startDate <= todayEnd && endDate >= today)
-                    if (!startInstant.isAfter(todayEnd) && !endInstant.isBefore(todayStart)) {
-                        // Web: var eventIsPast = endDate <= now;
-                        val eventIsPast = !endInstant.isAfter(nowInstant)
-                        // Web: if (eventIsPast && !isTask) return; // Past non-task events hidden
-                        if (eventIsPast && !isTask) return@forEach
-                        chrono.add(chit)
-                        placedIds.add(chit.id)
-                        return@forEach
-                    }
-                }
-            }
-
-            // Web: Due today with a specific time → Chrono Anchored
-            if (hasDue) {
-                val dueInstant = parseToInstant(chit.dueDatetime!!)
-                if (dueInstant != null) {
-                    val dueLdt = dueInstant.atZone(zone).toLocalDateTime()
-                    val dueHour = dueLdt.hour
-                    val dueMin = dueLdt.minute
-                    // Web: if ((dueHour > 0 || dueMin > 0) && dueDate >= today && dueDate <= todayEnd)
-                    if ((dueHour > 0 || dueMin > 0) && !dueInstant.isBefore(todayStart) && !dueInstant.isAfter(todayEnd)) {
-                        // Web: var dueIsPast = dueDate <= now;
-                        val dueIsPast = !dueInstant.isAfter(nowInstant)
-                        // Web: if (dueIsPast && !isTask) return;
-                        if (dueIsPast && !isTask) return@forEach
-                        chrono.add(chit)
-                        placedIds.add(chit.id)
-                        return@forEach
-                    }
-                }
-            }
-
-            // Web: Due today (no specific time) → On Deck
-            if (hasDue) {
-                val dueInstant = parseToInstant(chit.dueDatetime!!)
-                if (dueInstant != null) {
-                    val dueDate = dueInstant.atZone(zone).toLocalDate()
-                    // Web: if (dueDate >= today && dueDate <= todayEnd)
-                    if (dueDate == today) {
-                        onDeck.add(chit)
-                        placedIds.add(chit.id)
-                        return@forEach
-                    }
-                    // Web: if (dueDate > todayEnd && dueDate <= weekEnd)
-                    if (dueDate.isAfter(today) && !dueDate.isAfter(weekEnd)) {
-                        soon.add(chit)
-                        placedIds.add(chit.id)
-                        return@forEach
-                    }
-                }
-            }
-        }
-
-        // ── Step 3: Sort chrono and soon ────────────────────────────────────────
-        // Web: result.chrono.sort(function(a, b) { return a.start - b.start; });
-        val sortedChrono = chrono.sortedBy { it.startDatetime ?: it.dueDatetime ?: it.pointInTime }
-        // Web: result.soon.sort by dueDate
-        val sortedSoon = soon.sortedBy { it.dueDatetime ?: "9999-12-31" }
-
-        // ── Step 4: Pinned chits NOT already placed ─────────────────────────────
-        // Web: filteredChits.forEach(function(chit) {
-        //          if (placedIds.has(chit.id)) return;
-        //          if (!chit.pinned) return;
-        //          if (chit.archived) return;
-        //          ... check checklist ...
-        //      });
-        filteredChits.forEach { chit ->
-            if (chit.id in placedIds) return@forEach
-            if (!chit.pinned) return@forEach
-            if (chit.archived) return@forEach
-
-            // Web: var checklist = chit.checklist;
-            //      if (typeof checklist === 'string') { try { checklist = JSON.parse(checklist); } ... }
-            //      var hasChecklist = Array.isArray(checklist) && checklist.length > 0;
-            val hasChecklist = hasNonEmptyChecklist(chit.checklist)
-
-            if (hasChecklist) {
-                pinnedChecklists.add(chit)
-            } else {
-                pinnedNotes.add(chit)
+            when {
+                daysLeft <= 1 -> onDeck.add(chit)
+                daysLeft <= windowDays -> soon.add(chit)
+                else -> Unit // cycle ends beyond the window: hidden (not pinned elsewhere either)
             }
             placedIds.add(chit.id)
+        }
+
+        // ── Step 3: Expand repeating chits over today..window end ───────────
+        val candidates = mutableListOf<ChitEntity>()
+        filteredChits.forEach { chit ->
+            if (!chit.habit && !chit.recurrenceRule.isNullOrBlank() && chit.recurrenceRule != "null") {
+                candidates.addAll(occurrencesInWindow(chit, today, windowEnd.toLocalDate()))
+            } else {
+                candidates.add(chit)
+            }
+        }
+
+        // ── Step 4: Place each chit in the first matching section ───────────
+        val seen = mutableSetOf<String>()
+        val deckItems = mutableListOf<DeckItem>()
+        val reminderItems = mutableListOf<Pair<ChitEntity, LocalDateTime>>()
+        val chronoItems = mutableListOf<Triple<ChitEntity, LocalDateTime, Boolean>>() // chit, start, allDay
+        candidates.forEach { chit ->
+            val baseId = realChitId(chit.id)
+            if (baseId in placedIds && chit.id == baseId) return@forEach
+            if (chit.habit || chit.archived || chit.deleted) return@forEach
+            if (!chit.emailMessageId.isNullOrBlank() || !chit.emailStatus.isNullOrBlank()) return@forEach
+            if (chit.id in seen) return@forEach
+            if (chit.status == "Complete" || chit.status == "Rejected") return@forEach
+
+            val hasStart = !chit.startDatetime.isNullOrBlank()
+            val hasDue = !chit.dueDatetime.isNullOrBlank()
+            val hasPit = !chit.pointInTime.isNullOrBlank()
+            val isTask = !chit.status.isNullOrBlank()
+
+            // Reminders: Point in Time, unfinished
+            if (hasPit && !hasStart && !hasDue) {
+                val pit = parseStoredDateTime(chit.pointInTime) ?: return@forEach
+                if (pit.isAfter(windowEnd)) return@forEach
+                seen.add(chit.id)
+                reminderItems.add(chit to pit)
+                placedIds.add(baseId)
+                return@forEach
+            }
+
+            // Chrono Anchored: events (no Status) with Start/End
+            if (hasStart && !isTask) {
+                val start = parseStoredDateTime(chit.startDatetime) ?: return@forEach
+                val end = parseStoredDateTime(chit.endDatetime)
+                    ?: if (chit.allDay) start else start.plusHours(1)
+                val overlaps = if (chit.allDay) {
+                    !start.isAfter(windowEnd) && end.toLocalDate().plusDays(1).atStartOfDay().isAfter(todayStart)
+                } else {
+                    !start.isAfter(windowEnd) && end.isAfter(now)
+                }
+                if (!overlaps) return@forEach
+                seen.add(chit.id)
+                chronoItems.add(Triple(chit, start, chit.allDay))
+                placedIds.add(baseId)
+                return@forEach
+            }
+
+            // On Deck: tasks that can be worked on now, plus status-less chits with a Due date
+            var onDeckEligible = false
+            var sortDate: LocalDateTime? = null
+            var late = false
+            if (hasDue) {
+                val due = parseStoredDateTime(chit.dueDatetime) ?: return@forEach
+                val hasTime = due.hour > 0 || due.minute > 0
+                late = if (hasTime) due.isBefore(now) else due.toLocalDate().isBefore(today)
+                onDeckEligible = !due.isAfter(windowEnd) || late
+                sortDate = due
+            } else if (isTask && !hasPit) {
+                if (!hasStart) {
+                    onDeckEligible = true // no date
+                } else {
+                    val start = parseStoredDateTime(chit.startDatetime) ?: return@forEach
+                    onDeckEligible = !start.isAfter(now) // Start = "can't do before"
+                    sortDate = parseStoredDateTime(chit.endDatetime)
+                }
+            }
+            if (onDeckEligible && isTask && hasUnfinishedPrerequisite(chit, allById)) onDeckEligible = false
+            if (!onDeckEligible) return@forEach
+            seen.add(chit.id)
+            deckItems.add(DeckItem(chit, sortDate, late))
+            if (late) lateIds.add(chit.id)
+            placedIds.add(baseId)
+        }
+
+        // Reminders: oldest first
+        val reminders = reminderItems.sortedBy { it.second }.map { it.first }
+        // Chrono: all-day first, then by start time
+        val chrono = chronoItems
+            .sortedWith(compareBy<Triple<ChitEntity, LocalDateTime, Boolean>>({ !it.third }, { it.second }))
+            .map { it.first }
+
+        // On Deck order: late first, then soonest Due/End, then undated; ties by Priority then Severity
+        val sortedDeck = deckItems.sortedWith(
+            compareBy<DeckItem>({ !it.late }, { it.sortDate == null }, { it.sortDate ?: LocalDateTime.MAX },
+                { rank(it.chit.priority, PRIORITY_ORDER) }, { rank(it.chit.severity, SEVERITY_ORDER) })
+        )
+        // Soon (when shown) holds what is due after today; otherwise everything stays in On Deck
+        val soonShown = visible == null || "soon" in visible
+        sortedDeck.forEach { item ->
+            val dueAfterToday = item.sortDate != null && !item.late && item.sortDate.isAfter(todayEnd) && !item.chit.dueDatetime.isNullOrBlank()
+            if (soonShown && dueAfterToday) soon.add(item.chit) else onDeck.add(item.chit)
+        }
+        val finalSoon = if (soonShown) soon.toList() else emptyList()
+        val finalOnDeck = if (soonShown) onDeck.toList() else onDeck + soon
+
+        // ── Step 5: Pinned chits not placed above (lowest priority) ─────────
+        fun shown(id: String) = visible == null || id in visible
+        filteredChits.forEach { chit ->
+            if (chit.id in placedIds) return@forEach
+            if (!chit.pinned || chit.archived) return@forEach
+            val kind = when {
+                hasNonEmptyChecklist(chit.checklist) -> "checklist"
+                !chit.note.isNullOrBlank() -> "note"
+                else -> "other"
+            }
+            // Each pinned chit goes to the section that fits its kind if that section is shown,
+            // else to Pinned Chits; a chit with neither checklist nor note falls back to Pinned Notes
+            val target = when (kind) {
+                "checklist" -> if (shown("pinned_checklists")) "pinned_checklists" else if (visible != null && "pinned_all" in visible) "pinned_all" else null
+                "note" -> if (shown("pinned_notes")) "pinned_notes" else if (visible != null && "pinned_all" in visible) "pinned_all" else null
+                else -> if (visible != null && "pinned_all" in visible) "pinned_all" else if (shown("pinned_notes")) "pinned_notes" else null
+            } ?: return@forEach
+            when (target) {
+                "pinned_checklists" -> pinnedChecklists.add(chit)
+                "pinned_notes" -> pinnedNotes.add(chit)
+                else -> pinnedAll.add(chit)
+            }
+            placedIds.add(chit.id)
+            val due = parseStoredDateTime(chit.dueDatetime)
+            if (!chit.status.isNullOrBlank() && due != null) {
+                val hasTime = due.hour > 0 || due.minute > 0
+                val late = if (hasTime) due.isBefore(now) else due.toLocalDate().isBefore(today)
+                if (late) lateIds.add(chit.id)
+            }
         }
 
         return DeduplicatedSections(
             reminders = reminders,
             email = email,
-            chrono = sortedChrono,
-            onDeck = onDeck,
-            soon = sortedSoon,
+            chrono = chrono,
+            onDeck = finalOnDeck,
+            soon = finalSoon.sortedBy { parseStoredDateTime(it.dueDatetime) ?: LocalDateTime.MAX },
             pinnedNotes = pinnedNotes,
-            pinnedChecklists = pinnedChecklists
+            pinnedChecklists = pinnedChecklists,
+            pinnedAll = pinnedAll,
+            lateIds = lateIds
         )
     }
 
     // ─── Private Helpers ────────────────────────────────────────────────────────
 
+    private fun rank(value: String?, order: List<String>): Int {
+        val i = order.indexOf(value)
+        return if (i == -1) order.size else i
+    }
+
+    /** True when a chit has a prerequisite chit that is not Complete yet. */
+    private fun hasUnfinishedPrerequisite(chit: ChitEntity, allById: Map<String, ChitEntity>): Boolean {
+        val prereqs = chit.prerequisites ?: return false
+        return prereqs.any { id ->
+            val pre = allById[id]
+            pre != null && !pre.deleted && pre.status != "Complete"
+        }
+    }
+
     /**
-     * Today's occurrence of a repeating chit as a copy whose start/end/due/point-in-time
-     * are shifted to today, or null when the series has no occurrence today.
+     * Occurrences of a repeating chit between [from] and [to], as copies whose start/end/due/
+     * point-in-time are shifted to the occurrence and whose id is "<id>_v_<date>".
      * The base is start, else due, else point in time (same as the calendar expansion).
+     * Broken-off and completed occurrences are left out by the engine / by the caller's status check.
      */
-    private fun todayOccurrence(chit: ChitEntity, today: LocalDate): ChitEntity? {
+    private fun occurrencesInWindow(chit: ChitEntity, from: LocalDate, to: LocalDate): List<ChitEntity> {
         return try {
-            val rule = parseRecurrenceRule(chit.recurrenceRule) ?: return null
+            val rule = parseRecurrenceRule(chit.recurrenceRule) ?: return emptyList()
             val baseStart = parseStoredDateTime(chit.startDatetime)
                 ?: parseStoredDateTime(chit.dueDatetime)
                 ?: parseStoredDateTime(chit.pointInTime)
-                ?: return null
+                ?: return emptyList()
             val exceptions: List<RecurrenceException> =
                 if (chit.recurrenceExceptions.isNullOrBlank() || chit.recurrenceExceptions == "null") emptyList()
                 else gson.fromJson(chit.recurrenceExceptions, object : TypeToken<List<RecurrenceException>>() {}.type) ?: emptyList()
             // The engine walks from the base (365 steps max), so jump an old plain series forward first
             var walkBase = baseStart
-            if (rule.count == null && rule.byDay.isNullOrEmpty() && walkBase.toLocalDate().isBefore(today.minusDays(3))) {
+            if (rule.count == null && rule.byDay.isNullOrEmpty() && walkBase.toLocalDate().isBefore(from.minusDays(3))) {
                 val interval = rule.interval.coerceAtLeast(1).toLong()
-                val from = walkBase.toLocalDate()
-                val to = today.minusDays(3)
+                val start = walkBase.toLocalDate()
+                val target = from.minusDays(3)
                 val gap = when (rule.freq.uppercase()) {
-                    "DAILY" -> ChronoUnit.DAYS.between(from, to)
-                    "WEEKLY" -> ChronoUnit.WEEKS.between(from, to)
-                    "MONTHLY" -> ChronoUnit.MONTHS.between(from, to)
-                    "YEARLY" -> ChronoUnit.YEARS.between(from, to)
+                    "DAILY" -> ChronoUnit.DAYS.between(start, target)
+                    "WEEKLY" -> ChronoUnit.WEEKS.between(start, target)
+                    "MONTHLY" -> ChronoUnit.MONTHS.between(start, target)
+                    "YEARLY" -> ChronoUnit.YEARS.between(start, target)
                     else -> 0L
                 }
                 val steps = (gap / interval) * interval
@@ -437,23 +373,26 @@ object OmniDeduplicationEngine {
                     }
                 }
             }
-            val instance = RecurrenceEngine().expand(
+            RecurrenceEngine().expand(
                 rule = rule, baseStart = walkBase, baseEnd = null,
-                rangeStart = today, rangeEnd = today, exceptions = exceptions,
+                rangeStart = from, rangeEnd = to, exceptions = exceptions,
                 timezone = chit.timezone ?: "UTC"
-            ).firstOrNull { it.date == today && !it.isCompleted } ?: return null
-            val occurrenceStart = instance.startDatetime ?: return null
-            val delta = java.time.Duration.between(baseStart, occurrenceStart)
-            fun shifted(value: String?): String? =
-                parseStoredDateTime(value)?.plus(delta)?.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) ?: value
-            chit.copy(
-                startDatetime = shifted(chit.startDatetime),
-                endDatetime = shifted(chit.endDatetime),
-                dueDatetime = shifted(chit.dueDatetime),
-                pointInTime = shifted(chit.pointInTime)
-            )
+            ).mapNotNull { instance ->
+                val occurrenceStart = instance.startDatetime ?: return@mapNotNull null
+                val delta = Duration.between(baseStart, occurrenceStart)
+                fun shifted(value: String?): String? =
+                    parseStoredDateTime(value)?.plus(delta)?.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME) ?: value
+                chit.copy(
+                    id = "${chit.id}_v_${instance.date}",
+                    startDatetime = shifted(chit.startDatetime),
+                    endDatetime = shifted(chit.endDatetime),
+                    dueDatetime = shifted(chit.dueDatetime),
+                    pointInTime = shifted(chit.pointInTime),
+                    status = if (instance.isCompleted) "Complete" else chit.status
+                )
+            }
         } catch (_: Exception) {
-            null
+            emptyList()
         }
     }
 
@@ -472,52 +411,13 @@ object OmniDeduplicationEngine {
         }
     }
 
-    /**
-     * Parse a recurrence rule JSON string into a RecurrenceRule object.
-     */
+    /** Parse a recurrence rule JSON string into a RecurrenceRule object. */
     private fun parseRecurrenceRule(ruleJson: String?): RecurrenceRule? {
         if (ruleJson.isNullOrBlank() || ruleJson == "null") return null
         return try {
             gson.fromJson(ruleJson, RecurrenceRule::class.java)
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun parseToLocalDate(dateStr: String, zone: ZoneId): LocalDate? {
-        return try {
-            val ldt = LocalDateTime.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-            ldt.toLocalDate()
-        } catch (_: Exception) {
-            try {
-                LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
-            } catch (_: Exception) {
-                try {
-                    val instant = Instant.parse(dateStr)
-                    instant.atZone(zone).toLocalDate()
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }
-    }
-
-    private fun parseToInstant(dateStr: String): Instant? {
-        return try {
-            Instant.parse(dateStr)
-        } catch (_: Exception) {
-            try {
-                val ldt = LocalDateTime.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
-                ldt.atZone(ZoneId.systemDefault()).toInstant()
-            } catch (_: Exception) {
-                try {
-                    // Handle date-only strings like "2025-03-15"
-                    val ld = LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE)
-                    ld.atStartOfDay(ZoneId.systemDefault()).toInstant()
-                } catch (_: Exception) {
-                    null
-                }
-            }
         }
     }
 }

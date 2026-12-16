@@ -2,6 +2,7 @@
 
 - [Activating](#activating)
 - [Sections](#sections)
+- [Timeline](#timeline)
 - [Layout Configuration](#layout-configuration)
 - [Filter Locking](#filter-locking)
 - [Bundle Omni View Toggles](#bundle-omni-view-toggles)
@@ -17,20 +18,22 @@ The Omni View is a command-center dashboard that fuses today's itinerary, pinned
 - **Exit** — Click any C CAPTN tab to leave the Omni View and return to that tab's content
 
 ## Sections
-
-The Omni View displays up to 8 configurable sections in a two-column layout (single column on mobile):
-
+The Omni View displays configurable sections in a two-column layout (single column on mobile and the app). **Each chit appears in only one section.** The first rule below that matches decides where it goes, and the Pinned sections come last.
 - **HST Bar** — A horizontal strip timeline of today. Shows a progress fill up to the current time, with chit icons at their scheduled positions and weather forecast icons at their predicted hours. Click a chit icon for quick-edit; click a weather icon for the weather modal
 - **Weather Bar** — Today's weather summary for your default location
-- **⏰ Chrono Anchored** — Timed events happening today, with time-until badges (e.g., "in 45 min"). Renders identically to the itinerary view. [Point in Time](/frontend/html/help.html#recurrence) chits for today appear here too (each as a 30-minute block from its time), and [repeating](/frontend/html/help.html#recurrence) chits show today's occurrence. Like other events, an entry leaves the section once its block has ended
-- **🔜 On Deck** — All-day events today, untimed tasks due today, and habits due today. Habits show a 🔥 streak counter
-- **🗓️ Soon** — Items due this week (not today)
 - **📧 Email** — The newest unread inbox emails from every email account, regardless of bundle, 3 at a time (or your Omni email count) with Previous/Next paging. Email cards support all standard actions (swipe, mark read, reply)
-- **📝 Pinned Notes** — Pinned chits that are notes, rendered as compact cards
-- **☑️ Pinned Checklists** — Pinned chits with checklist items, with inline check/uncheck
-
-Empty sections are automatically hidden. Each chit appears in exactly one section (deduplication by priority: timed → due today → due this week → pinned).
-
+- **📢 Reminders** — Every [Point in Time](/frontend/html/help.html#recurrence) chit that is not Complete or Rejected, oldest first. A reminder whose time has passed stays (lit, "since 2:00 PM") until you press its ✔ **Mark Complete** button. A reminder still to come shows greyed ("at 2:00 PM") when its time falls inside the [timeline](#timeline) you chose
+- **⏰ Chrono Anchored** — Events (chits with Start/End and **no Status**) that are happening now or start inside the timeline, with time-until badges (e.g., "in 45m", "in 3d"). **All-day** events come first. An event leaves the section when it ends
+- **🔜 On Deck** — What you can work on now. A chit with an unfinished Status (anything except Complete or Rejected) and no unfinished [prerequisite](/frontend/html/help.html#editor) shows here when it has no date, or has a Due date inside the timeline (or already late), or its Start has arrived (Start means "can't do before"). A chit with a Due date but no Status shows here too. Habits due today show here with a 🔥 streak counter; habits whose cycle ends later inside the timeline show here as well (or in Soon, when Soon is turned on). Late items come first (red border), then the soonest Due or End date, then undated ones; ties go by Priority, then Severity
+- **🗓 Soon** — Optional, off by default. When turned on, it takes the On Deck items that are due after today (and habits not due today) so On Deck holds only late, today and undated items
+- **📌 Pinned Chits** — Any pinned chit that doesn't appear in another section (so a pinned chit with no date or time), shown as a checklist, a note, or just its title. Overdue tasks get the red border
+- **📝 Pinned Notes** and **☑ Pinned Checklists** — Optional, off by default. If you turn one on, pinned notes (or checklists) go there instead of Pinned Chits, so no chit is shown twice. A pinned chit with neither a note nor a checklist stays in Pinned Chits (or in Pinned Notes when Pinned Chits is off)
+Empty sections are automatically hidden. Repeating chits show the occurrences that fall inside the timeline.
+## Timeline
+Above the **Order** tool in the sidebar (on the app, at the top of the Omni View) is a row of buttons: **1 hr**, **Day**, **Week**, **Month**, **Year**. It sets how far ahead every section looks and is remembered between visits (default: **Day**).
+- **1 hr** — the next hour. **Day** — the rest of today. **Week** — 7 days. **Month** — 30 days. **Year** — 365 days
+- Overdue and undated tasks always show, whatever you pick. Hide them with the sidebar filters if you don't want them
+- Past reminders always show until you complete them
 ## Layout Configuration
 
 Configure the Omni View layout in **[Settings → 🔮 Omni View](/frontend/html/settings.html#omni-view)**:
@@ -39,9 +42,11 @@ Configure the Omni View layout in **[Settings → 🔮 Omni View](/frontend/html
 - **Width toggle** — Set each section to half-width (one column) or full-width (spans both columns)
 - **Visibility toggle** — Show or hide individual sections
 
+The default layout is: HST Bar and Weather (full width); **left column** On Deck, Chrono Anchored, Email; **right column** Reminders, Pinned Chits. Soon, Pinned Notes and Pinned Checklists are available as optional sections. When this layout was introduced, every saved layout was reset to this default once; change it again any time in Settings.
+
 ## Filter Locking
 
-The Omni View starts with a base filter (today's itinerary + pinned + unread inbox email) that cannot be removed. Standard sidebar filters (status, tags, priority, people, text) narrow results further on top of this base.
+The Omni View starts with a base filter (what is on deck, happening, due, pinned, or unread in the inbox) that cannot be removed. Standard sidebar filters (status, tags, priority, people, text) narrow results further on top of this base.
 
 - **🔒 Lock Filters** — When the Omni View is active, a 🔒 button appears in the sidebar filter section. Click it to save the current filters as Omni View defaults. Next time you open the Omni View, these filters are pre-applied
 - **Clear Defaults** — Remove locked filter defaults from [Settings → Omni View](/frontend/html/settings.html#omni-view)

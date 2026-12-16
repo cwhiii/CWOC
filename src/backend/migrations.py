@@ -5370,6 +5370,30 @@ def migrate_resync_chits_with_attachments_v2():
     migrate_resync_chits_with_attachments()
 
 
+def migrate_reset_omni_layout_new_default():
+    """One-time: clear every user's saved Omni View layout so the new default applies.
+
+    The new default is: HST bar and Weather full width; left column On Deck, Chrono
+    Anchored, Email; right column Reminders, Pinned Chits. Soon, Pinned Notes and
+    Pinned Checklists stay available as optional sections. A NULL omni_layout makes the
+    web and the app use their built-in default. Users can re-customize afterwards.
+    """
+    conn = None
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        cursor.execute("PRAGMA table_info(settings)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if "omni_layout" not in columns:
+            return
+        cursor.execute("UPDATE settings SET omni_layout = NULL")
+        conn.commit()
+        logger.info("Reset omni_layout to the new default for all users")
+    except Exception as e:
+        logger.error(f"Error resetting omni_layout: {str(e)}")
+    finally:
+        if conn:
+            conn.close()
 def run_once(migration, name=None):
     """Run a one-off migration unless the ledger says it already ran.
 

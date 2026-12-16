@@ -30,14 +30,14 @@ var _omniDefaultLayout = [
     { id: "hst_weather", width: "full", visible: false, position: 2, hideWhenEmpty: true },
     { id: "hst_temp_strip", width: "full", visible: false, position: 3, hideWhenEmpty: true },
     { id: "events_weather", width: "full", visible: false, position: 4, hideWhenEmpty: true },
-    { id: "chrono", width: "half", visible: true, position: 5, column: "left", hideWhenEmpty: true },
-    { id: "reminders", width: "half", visible: true, position: 6, column: "left", hideWhenEmpty: true },
-    { id: "ondeck", width: "half", visible: true, position: 7, column: "left", hideWhenEmpty: true },
-    { id: "soon", width: "half", visible: true, position: 8, column: "left", hideWhenEmpty: true },
-    { id: "email", width: "half", visible: true, position: 9, column: "left", hideWhenEmpty: true },
-    { id: "pinned_notes", width: "half", visible: true, position: 10, column: "right", hideWhenEmpty: true },
-    { id: "pinned_checklists", width: "half", visible: true, position: 11, column: "right", hideWhenEmpty: true },
-    { id: "pinned_all", width: "half", visible: false, position: 12, column: "right", hideWhenEmpty: true }
+    { id: "ondeck", width: "half", visible: true, position: 5, column: "left", hideWhenEmpty: true },
+    { id: "chrono", width: "half", visible: true, position: 6, column: "left", hideWhenEmpty: true },
+    { id: "email", width: "half", visible: true, position: 7, column: "left", hideWhenEmpty: true },
+    { id: "reminders", width: "half", visible: true, position: 8, column: "right", hideWhenEmpty: true },
+    { id: "pinned_all", width: "half", visible: true, position: 9, column: "right", hideWhenEmpty: true },
+    { id: "soon", width: "half", visible: false, position: 10, column: "left", hideWhenEmpty: true },
+    { id: "pinned_notes", width: "half", visible: false, position: 11, column: "right", hideWhenEmpty: true },
+    { id: "pinned_checklists", width: "half", visible: false, position: 12, column: "right", hideWhenEmpty: true }
 ];
 
 /* ── Section display names and icons ─────────────────────────────────────── */
@@ -55,7 +55,7 @@ var _omniSectionMeta = {
     email: { label: "Email", icon: "📧" },
     pinned_notes: { label: "Pinned Notes", icon: "📝" },
     pinned_checklists: { label: "Pinned Checklists", icon: "☑️" },
-    pinned_all: { label: "Pinned", icon: "📌" }
+    pinned_all: { label: "Pinned Chits", icon: "📌" }
 };
 
 /* ── Omni View entry point ───────────────────────────────────────────────── */
@@ -78,6 +78,7 @@ function displayOmniView(filteredChits) {
 
     // 2.7. Show the 🔒 Lock Filters button in the sidebar
     _showOmniLockBtn();
+    _showOmniWindowControl();
 
     // 3. Get the content container (same pattern as displayItineraryView)
     var chitList = document.getElementById("chit-list");
@@ -240,106 +241,125 @@ function _buildOmniSection(sectionConfig, widthClass) {
     return section;
 }
 
+/* ── Timeline window (sidebar control: 1 hr / Day / Week / Month / Year) ───── */
+var _omniWindowStorageKey = 'cwoc_omni_window';
+var _omniWindowOptions = [
+    { id: 'hour', label: '1 hr' },
+    { id: 'day', label: 'Day' },
+    { id: 'week', label: 'Week' },
+    { id: 'month', label: 'Month' },
+    { id: 'year', label: 'Year' }
+];
+/** Current timeline window id; defaults to 'day'. */
+function _omniGetWindow() {
+    var saved = null;
+    try { saved = localStorage.getItem(_omniWindowStorageKey); } catch (e) { /* ignore */ }
+    var valid = _omniWindowOptions.some(function(o) { return o.id === saved; });
+    return valid ? saved : 'day';
+}
+/** How far ahead the window reaches, as a Date (1 hr = next hour, Day = end of today, others = N days from today's start). */
+function _omniWindowEnd(now, windowId) {
+    var today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    if (windowId === 'hour') return new Date(now.getTime() + 3600000);
+    if (windowId === 'week') return new Date(today.getTime() + 7 * 86400000);
+    if (windowId === 'month') return new Date(today.getTime() + 30 * 86400000);
+    if (windowId === 'year') return new Date(today.getTime() + 365 * 86400000);
+    var end = new Date(today);
+    end.setHours(23, 59, 59, 999);
+    return end;
+}
+/** Habit cycles are measured in days: how many days ahead the window reaches. */
+function _omniWindowDays(windowId) {
+    return { hour: 1, day: 1, week: 7, month: 30, year: 365 }[windowId] || 1;
+}
 /* ── Deduplication Algorithm ──────────────────────────────────────────────── */
-
+/** Sort rank for Priority (High first) and Severity (Critical first); unset sorts last. */
+function _omniRank(value, order) {
+    var i = order.indexOf(value);
+    return i === -1 ? order.length : i;
+}
+/** True when a chit has a prerequisite that is not Complete yet. */
+function _omniHasUnfinishedPrereq(chit, chitsById) {
+    var prereqs = chit.prerequisites;
+    if (typeof prereqs === 'string') {
+        try { prereqs = JSON.parse(prereqs); } catch (e) { prereqs = null; }
+    }
+    if (!Array.isArray(prereqs)) return false;
+    return prereqs.some(function(id) {
+        var pre = chitsById[typeof id === 'object' && id ? id.id : id];
+        return pre && !pre.deleted && pre.status !== 'Complete';
+    });
+}
+/** Due date + whether it is late (a due date without a time is late only after its day). */
+function _omniDueInfo(chit, today, now) {
+    // Repeating instances carry their own due_datetime; the cached _due_datetime_obj belongs to the base chit
+    var due = (!chit._isVirtual && chit._due_datetime_obj) || new Date(chit.due_datetime);
+    var hasTime = due.getHours() > 0 || due.getMinutes() > 0;
+    var late = hasTime ? due < now : due < today;
+    return { due: due, late: late };
+}
 /**
- * Categorizes chits into Omni View sections with strict deduplication.
- * Each chit appears in exactly one section.
+ * Categorizes chits into Omni View sections. A chit appears in exactly one
+ * section; the first rule that matches wins, and Pinned is the lowest priority.
  *
- * Algorithm:
- *   0. Separate reminder chits (notification=true, not complete, not archived):
- *      - point_in_time is today → Reminders
- *      - pinned=true → Reminders (regardless of date)
- *   1. Separate email chits → email section only
- *   2. Categorize remaining into itinerary buckets (same logic as displayItineraryView):
- *      - Has time today → Chrono Anchored
- *      - All-day today / untimed due today / habit due today → On Deck
- *      - Due this week (not today) → Soon
- *   3. Track all chit IDs placed in steps 0-2
- *   4. For pinned chits NOT already placed:
- *      - Has checklist items → Pinned Checklists
- *      - Otherwise → Pinned Notes
- *   5. Each chit appears in exactly one section
+ *   1. Email chits                       -> Email
+ *   2. Habits: due today -> On Deck; due later inside the window -> Soon (On Deck if Soon is not shown)
+ *   3. Point in Time (unfinished)        -> Reminders: past always, future only inside the window
+ *   4. Status = none with Start/End      -> Chrono Anchored: not yet ended, starting inside the window
+ *                                           (all-day first)
+ *   5. Tasks: unfinished Status, no unfinished prerequisite, and (no date, or Due inside the
+ *      window or late, or Start has arrived), plus status-less chits with a Due date
+ *                                         -> On Deck (Soon holds the ones due after today when shown)
+ *   6. Any pinned chit not placed above  -> Pinned Chits / Pinned Notes / Pinned Checklists
+ *
+ * Repeating chits are expanded over today..window end first.
  *
  * @param {Array} filteredChits - The filtered chits array
- * @returns {Object} { email: [], reminders: [], chrono: [], ondeck: [], soon: [], pinned_notes: [], pinned_checklists: [] }
+ * @param {Object} [opts] - { visible: Set of visible section ids, windowId }
+ * @returns {Object} { email, reminders, chrono, chronoHst, ondeck, soon, pinned_notes, pinned_checklists, pinned_all, lateIds }
  */
-function _omniDeduplicateChits(filteredChits) {
+function _omniDeduplicateChits(filteredChits, opts) {
+    opts = opts || {};
+    var visible = opts.visible || null;
+    var windowId = opts.windowId || _omniGetWindow();
     var result = {
-        email: [],
-        reminders: [],
-        chrono: [],
-        ondeck: [],
-        soon: [],
-        pinned_notes: [],
-        pinned_checklists: []
+        email: [], reminders: [], chrono: [], chronoHst: [], ondeck: [], soon: [],
+        pinned_notes: [], pinned_checklists: [], pinned_all: [], lateIds: new Set()
     };
-
     var placedIds = new Set();
-
     var now = new Date();
     var today = new Date(now);
     today.setHours(0, 0, 0, 0);
     var todayEnd = new Date(today);
     todayEnd.setHours(23, 59, 59, 999);
-
-    // End of week (7 days from today start)
-    var weekEnd = new Date(today);
-    weekEnd.setDate(weekEnd.getDate() + 7);
-
-    // ── Step 0: Separate reminder chits (today + all pinned reminders) ───────
-    filteredChits.forEach(function(chit) {
-        if (chit.notification && chit.status !== 'Complete' && !chit.archived) {
-            var isToday = false;
-            if (chit.point_in_time) {
-                var pitDate = new Date(chit.point_in_time);
-                isToday = (pitDate >= today && pitDate <= todayEnd);
-            }
-            // Show if reminder is for today OR if it's pinned
-            if (isToday || chit.pinned) {
-                result.reminders.push(chit);
-                placedIds.add(chit.id);
-            }
-        }
-    });
-
-    // ── Step 1: Separate email chits ────────────────────────────────────────
-    // Use the GLOBAL chits array for emails — sidebar filters should not exclude emails
-    // from the Omni View email section (they have their own bundle-based filtering)
+    var windowEnd = _omniWindowEnd(now, windowId);
+    var windowDays = _omniWindowDays(windowId);
     var _allChits = (typeof chits !== 'undefined' && Array.isArray(chits)) ? chits : filteredChits;
+    var chitsById = {};
+    _allChits.forEach(function(c) { chitsById[c.id] = c; });
+    // ── Step 1: Email chits (global list: sidebar filters do not exclude emails) ──
     _allChits.forEach(function(chit) {
         if (chit.email_message_id) {
             result.email.push(chit);
             placedIds.add(chit.id);
         }
     });
-    console.log('[OmniDedup] Step 1: email chits separated:', result.email.length, 'from global chits:', _allChits.length, '(filteredChits was:', filteredChits.length, ')');
-
-    // ── Step 2: Categorize remaining into itinerary buckets ─────────────────
-    // Process habits first (same logic as displayItineraryView)
-    var _originalChits = (typeof chits !== 'undefined') ? chits : filteredChits;
-    var settings = window._cwocSettings || {};
-    var habitChits = _originalChits.filter(function(c) {
+    // ── Step 2: Habits ──────────────────────────────────────────────────────
+    var habitChits = _allChits.filter(function(c) {
         return c.habit === true && c.status !== 'Complete' && c.status !== 'Rejected';
     });
-
     habitChits.forEach(function(chit) {
         if (placedIds.has(chit.id)) return;
-
-        // Evaluate rollover
         if (typeof _evaluateHabitRollover === 'function') {
             var rolledOver = _evaluateHabitRollover(chit);
             if (rolledOver && typeof _persistHabitRollover === 'function') {
                 _persistHabitRollover(chit);
             }
         }
-
         var goal = chit.habit_goal || 1;
         var success = chit.habit_success || 0;
-        // Skip completed habits
         if (success >= goal) return;
-
-        // Calculate days left in cycle
         var rule = chit.recurrence_rule;
         var freq = (rule && rule.freq) ? rule.freq : 'DAILY';
         var interval = (rule && rule.interval) ? rule.interval : 1;
@@ -348,7 +368,6 @@ function _omniDeduplicateChits(filteredChits) {
         else if (freq === 'WEEKLY') daysInCycle = 7 * interval;
         else if (freq === 'MONTHLY') daysInCycle = 30 * interval;
         else if (freq === 'YEARLY') daysInCycle = 365 * interval;
-
         var currentPeriod = (typeof getCurrentPeriodDate === 'function') ? getCurrentPeriodDate(chit) : null;
         var daysLeft = daysInCycle;
         if (currentPeriod) {
@@ -357,181 +376,208 @@ function _omniDeduplicateChits(filteredChits) {
             if (elapsed < 0) return; // Period hasn't started yet
             daysLeft = Math.max(0, daysInCycle - elapsed);
         }
-
         if (daysLeft <= 1) {
-            // Due today — On Deck
             result.ondeck.push({ type: 'habit', chit: chit, goal: goal, success: success, daysLeft: daysLeft });
             placedIds.add(chit.id);
-        } else {
-            // Active but not due today — Soon
-            var dueDate = new Date(today);
-            dueDate.setDate(dueDate.getDate() + daysLeft);
-            result.soon.push({ type: 'habit', chit: chit, goal: goal, success: success, daysLeft: daysLeft, dueDate: dueDate });
+        } else if (daysLeft <= windowDays) {
+            var habitDue = new Date(today);
+            habitDue.setDate(habitDue.getDate() + daysLeft);
+            result.soon.push({ type: 'habit', chit: chit, goal: goal, success: success, daysLeft: daysLeft, dueDate: habitDue });
             placedIds.add(chit.id);
+        } else {
+            placedIds.add(chit.id); // cycle ends beyond the window: hidden, not pinned elsewhere
         }
     });
-
-    // Process non-habit chits (same logic as displayItineraryView)
-    var _seenChitIds = new Set(placedIds);
-    // Pre-seed with habit IDs so they don't get double-processed
-    habitChits.forEach(function(c) { _seenChitIds.add(c.id); });
-
-    // Repeating chits (Point in Time included) expand into instances so today's occurrence shows
-    var _omniCandidates = [];
+    // ── Step 3: Expand repeating chits over today..window end ───────────────
+    var candidates = [];
     filteredChits.forEach(function(chit) {
         if (!chit.habit && chit.recurrence_rule && chit.recurrence_rule.freq && typeof expandRecurrence === 'function') {
-            _omniCandidates = _omniCandidates.concat(expandRecurrence(chit, today, weekEnd));
+            expandRecurrence(chit, today, windowEnd).forEach(function(inst) {
+                if (inst._isVirtual) candidates.push(inst); // no instance in range: the bare base chit is not shown
+            });
         } else {
-            _omniCandidates.push(chit);
+            candidates.push(chit);
         }
     });
-    _omniCandidates.forEach(function(chit) {
-        if (placedIds.has(chit.id)) return;
-        if (chit.habit) return;
-        if (chit.status === 'Complete') return;
+    // ── Step 4: Place each chit in the first matching section ───────────────
+    var seen = new Set();
+    var deckItems = [];
+    var reminderItems = [];
+    var chronoItems = [];
+    candidates.forEach(function(chit) {
+        if (placedIds.has(chit.id) && !chit._isVirtual) return;
+        if (chit.habit || chit.archived || chit.deleted) return;
         if (chit.email_message_id || chit.email_status) return;
-
-        // Skip virtual recurrence instances not matching today
-        if (chit._isVirtual) {
-            var vDate = chit._virtualDate;
-            var todayStr = today.toISOString().slice(0, 10);
-            if (vDate !== todayStr) return;
-        }
-
-        // Skip non-recurring chits whose dates are entirely outside today/this week
-        if (!chit._isVirtual && !chit.recurrence_rule) {
-            var hasStart = !!chit.start_datetime;
-            var hasDue = !!chit.due_datetime;
-            if (hasStart && !hasDue) {
-                var sd = chit.start_datetime_obj || new Date(chit.start_datetime);
-                var ed = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : new Date(sd.getTime() + 3600000));
-                if (ed < today) return;
-            }
-            if (hasDue && !hasStart) {
-                var dd = chit._due_datetime_obj || new Date(chit.due_datetime);
-                if (dd < today) return;
-            }
-            if (hasStart && hasDue) {
-                var sd2 = chit.start_datetime_obj || new Date(chit.start_datetime);
-                var dd2 = chit._due_datetime_obj || new Date(chit.due_datetime);
-                if (sd2 < today && dd2 < today) return;
-            }
-        }
-
-        // Deduplicate by chit ID (or parent ID for virtuals)
         var dedupId = chit._isVirtual ? (chit._parentId + '_' + chit._virtualDate) : chit.id;
-        if (_seenChitIds.has(dedupId)) return;
-        _seenChitIds.add(dedupId);
-
-        var isAllDay = !!(chit.all_day || chit.allDay);
+        if (seen.has(dedupId)) return;
+        if (chit.status === 'Complete' || chit.status === 'Rejected') return;
         var hasStart = !!chit.start_datetime;
         var hasDue = !!chit.due_datetime;
+        var hasPit = !!chit.point_in_time;
         var isTask = !!(chit.status && chit.status !== '');
-
-        // Point in Time today → Chrono Anchored (a single moment, shown as a 30-minute block like the calendar).
-        // Reminder chits were already placed in Reminders (step 0).
-        if (chit.point_in_time && !hasStart && !hasDue) {
-            var pitStart = new Date(chit.point_in_time);
-            if (isNaN(pitStart.getTime()) || pitStart < today || pitStart > todayEnd) return;
-            var pitEnd = new Date(pitStart.getTime() + 1800000);
-            result.chrono.push({ type: 'event', chit: chit, start: pitStart, end: pitEnd, isPast: pitEnd <= now });
+        // Reminders: Point in Time, unfinished
+        if (hasPit && !hasStart && !hasDue) {
+            var pit = new Date(chit.point_in_time);
+            if (isNaN(pit.getTime()) || pit > windowEnd) return;
+            seen.add(dedupId);
+            reminderItems.push({ chit: chit, time: pit });
             placedIds.add(chit.id);
             return;
         }
-        // All-day events today → On Deck
-        if (isAllDay && hasStart) {
+        // Chrono Anchored: events (no Status) with Start/End
+        if (hasStart && !isTask) {
+            var isAllDay = !!(chit.all_day || chit.allDay);
             var startDate = chit.start_datetime_obj || new Date(chit.start_datetime);
-            var endDate = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : startDate);
-            if (startDate <= todayEnd && endDate >= today) {
-                result.ondeck.push({ type: 'event', chit: chit });
-                placedIds.add(chit.id);
-                return;
+            var endDate = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : (isAllDay ? startDate : new Date(startDate.getTime() + 3600000)));
+            if (isNaN(startDate.getTime())) return;
+            var overlaps;
+            if (isAllDay) {
+                var endDay = new Date(endDate); endDay.setHours(23, 59, 59, 999);
+                overlaps = startDate <= windowEnd && endDay >= today;
+            } else {
+                overlaps = startDate <= windowEnd && endDate > now;
             }
+            if (!overlaps) return;
+            seen.add(dedupId);
+            chronoItems.push({ type: 'event', chit: chit, start: startDate, end: endDate, isPast: false, allDay: isAllDay });
+            placedIds.add(chit.id);
+            return;
         }
-
-        // Timed events today → Chrono Anchored
-        if (hasStart && !isAllDay) {
-            var startDate = chit.start_datetime_obj || new Date(chit.start_datetime);
-            var endDate = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : new Date(startDate.getTime() + 3600000));
-            if (startDate <= todayEnd && endDate >= today) {
-                var eventIsPast = endDate <= now;
-                if (eventIsPast && !isTask) return; // Past non-task events hidden
-                result.chrono.push({ type: 'event', chit: chit, start: startDate, end: endDate, isPast: eventIsPast });
-                placedIds.add(chit.id);
-                return;
-            }
-        }
-
-        // Due today with a specific time → Chrono Anchored
+        // On Deck: tasks that can be worked on now, plus status-less chits with a Due date
+        var onDeck = false;
+        var sortDate = null;
+        var late = false;
         if (hasDue) {
-            var dueDate = chit._due_datetime_obj || new Date(chit.due_datetime);
-            var dueHour = dueDate.getHours();
-            var dueMin = dueDate.getMinutes();
-            if ((dueHour > 0 || dueMin > 0) && dueDate >= today && dueDate <= todayEnd) {
-                var dueIsPast = dueDate <= now;
-                if (dueIsPast && !isTask) return;
-                result.chrono.push({ type: 'event', chit: chit, start: dueDate, end: new Date(dueDate.getTime() + 1800000), isPast: dueIsPast });
-                placedIds.add(chit.id);
-                return;
+            var info = _omniDueInfo(chit, today, now);
+            if (isNaN(info.due.getTime())) return;
+            onDeck = info.due <= windowEnd || info.late;
+            sortDate = info.due;
+            late = info.late;
+        } else if (isTask && !hasPit) {
+            if (!hasStart) {
+                onDeck = true; // no date
+            } else {
+                var s = chit.start_datetime_obj || new Date(chit.start_datetime);
+                onDeck = s <= now; // Start = "can't do before"
+                var e = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : null);
+                sortDate = e;
             }
         }
-
-        // Due today (no specific time) → On Deck
-        if (hasDue) {
-            var dueDate = chit._due_datetime_obj || new Date(chit.due_datetime);
-            if (dueDate >= today && dueDate <= todayEnd) {
-                result.ondeck.push({ type: 'task', chit: chit });
-                placedIds.add(chit.id);
-                return;
-            }
-            // Due this week (not today) → Soon
-            if (dueDate > todayEnd && dueDate <= weekEnd) {
-                result.soon.push({ type: 'task', chit: chit, dueDate: dueDate });
-                placedIds.add(chit.id);
-                return;
-            }
+        if (onDeck && isTask && _omniHasUnfinishedPrereq(chit, chitsById)) onDeck = false;
+        if (!onDeck) return;
+        seen.add(dedupId);
+        deckItems.push({ type: isTask ? 'task' : 'event', chit: chit, dueDate: sortDate, late: late });
+        if (late) result.lateIds.add(chit.id);
+        placedIds.add(chit.id);
+    });
+    // Reminders: oldest first
+    reminderItems.sort(function(a, b) { return a.time - b.time; });
+    result.reminders = reminderItems.map(function(r) { return r.chit; });
+    // Chrono: all-day first, then by start time
+    chronoItems.sort(function(a, b) {
+        if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+        return a.start - b.start;
+    });
+    result.chrono = chronoItems;
+    // The HST bar and weather combos only plot timed events from today
+    result.chronoHst = chronoItems.filter(function(i) { return !i.allDay && i.start <= todayEnd; });
+    // On Deck order: late first, then soonest Due/End, then undated; ties by Priority then Severity
+    var priorityOrder = ['High', 'Medium', 'Low'];
+    var severityOrder = ['Critical', 'Major', 'Normal', 'Minor'];
+    deckItems.sort(function(a, b) {
+        if (a.late !== b.late) return a.late ? -1 : 1;
+        var aT = a.dueDate ? a.dueDate.getTime() : Infinity;
+        var bT = b.dueDate ? b.dueDate.getTime() : Infinity;
+        if (aT !== bT) return aT < bT ? -1 : 1;
+        var pr = _omniRank(a.chit.priority, priorityOrder) - _omniRank(b.chit.priority, priorityOrder);
+        if (pr !== 0) return pr;
+        return _omniRank(a.chit.severity, severityOrder) - _omniRank(b.chit.severity, severityOrder);
+    });
+    // Soon (when shown) holds what is due after today; otherwise everything stays in On Deck
+    var soonShown = !visible || visible.has('soon');
+    deckItems.forEach(function(item) {
+        if (soonShown && item.chit.due_datetime && item.dueDate && !item.late && item.dueDate > todayEnd) {
+            result.soon.push(item);
+        } else {
+            result.ondeck.push(item);
         }
     });
-
-    // ── Step 3: Sort chrono and soon ────────────────────────────────────────
-    result.chrono.sort(function(a, b) { return a.start - b.start; });
+    if (!soonShown) {
+        result.ondeck = result.ondeck.concat(result.soon);
+        result.soon = [];
+    }
+    // Habits first in On Deck (they were pushed before the tasks); keep late tasks above them
+    result.ondeck.sort(function(a, b) {
+        var aLate = !!a.late, bLate = !!b.late;
+        if (aLate !== bLate) return aLate ? -1 : 1;
+        return 0;
+    });
     result.soon.sort(function(a, b) {
-        var aDate = a.dueDate || new Date(9999, 0);
-        var bDate = b.dueDate || new Date(9999, 0);
-        return aDate - bDate;
+        return (a.dueDate || new Date(9999, 0)) - (b.dueDate || new Date(9999, 0));
     });
-
-    // ── Step 4: Pinned chits NOT already placed ─────────────────────────────
+    // ── Step 5: Pinned chits not placed above (lowest priority) ─────────────
+    // Each goes to the section that fits its kind if that section is shown, else to
+    // Pinned Chits; a chit with neither a checklist nor a note falls back to Pinned Notes.
+    function pinnedTarget(kind) {
+        var has = function(id) { return !visible || visible.has(id); };
+        if (kind === 'checklist') {
+            if (has('pinned_checklists')) return 'pinned_checklists';
+            return visible && visible.has('pinned_all') ? 'pinned_all' : null;
+        }
+        if (kind === 'note') {
+            if (has('pinned_notes')) return 'pinned_notes';
+            return visible && visible.has('pinned_all') ? 'pinned_all' : null;
+        }
+        if (visible && visible.has('pinned_all')) return 'pinned_all';
+        return has('pinned_notes') ? 'pinned_notes' : null;
+    }
     filteredChits.forEach(function(chit) {
         if (placedIds.has(chit.id)) return;
-        if (!chit.pinned) return;
-        if (chit.archived) return;
-
-        // Has checklist items → Pinned Checklists
+        if (!chit.pinned || chit.archived) return;
         var checklist = chit.checklist;
         if (typeof checklist === 'string') {
             try { checklist = JSON.parse(checklist); } catch (e) { checklist = null; }
         }
-        var hasChecklist = Array.isArray(checklist) && checklist.length > 0;
-
-        if (hasChecklist) {
-            result.pinned_checklists.push(chit);
-        } else {
-            result.pinned_notes.push(chit);
-        }
+        var kind = (Array.isArray(checklist) && checklist.length > 0) ? 'checklist'
+            : ((chit.note || '').trim() ? 'note' : 'other');
+        var target = pinnedTarget(kind);
+        if (!target) return;
+        result[target].push(chit);
         placedIds.add(chit.id);
+        if (chit.status && chit.status !== 'Complete' && chit.status !== 'Rejected' && chit.due_datetime &&
+            _omniDueInfo(chit, today, now).late) {
+            result.lateIds.add(chit.id);
+        }
     });
-
     return result;
 }
-
+/** Red/late border on cards for overdue tasks (same colour setting as the itinerary view). */
+function _omniApplyLateStyle(contentEl, lateIds) {
+    if (!contentEl || !lateIds || lateIds.size === 0) return;
+    var overdueColor = (window._cwocSettings && window._cwocSettings.overdue_border_color) || '#b22222';
+    contentEl.querySelectorAll('[data-chit-id]').forEach(function(card) {
+        if (lateIds.has(card.dataset.chitId)) {
+            card.style.border = '2px solid ' + overdueColor;
+            card.classList.add('omni-late');
+        }
+    });
+}
+/** True when a pinned chit has checklist items. */
+function _omniPinnedHasChecklist(chit) {
+    var checklist = chit.checklist;
+    if (typeof checklist === 'string') {
+        try { checklist = JSON.parse(checklist); } catch (e) { checklist = null; }
+    }
+    return Array.isArray(checklist) && checklist.length > 0;
+}
 /* ── Route to section renderers ──────────────────────────────────────────── */
 
 function _populateOmniSections(filteredChits, visibleSections) {
     var _viSettings = (window._cwocSettings || {}).visual_indicators || {};
 
     // Run deduplication to get categorized data
-    var categorized = _omniDeduplicateChits(filteredChits);
+    var visibleIds = new Set(visibleSections.map(function(s) { return s.id; }));
+    var categorized = _omniDeduplicateChits(filteredChits, { visible: visibleIds, windowId: _omniGetWindow() });
     console.log('[OmniSections] _populateOmniSections: visibleSections=', visibleSections.map(function(s) { return s.id; }));
     console.log('[OmniSections] categorized.email length:', categorized.email ? categorized.email.length : 'undefined');
     console.log('[OmniSections] categorized.chrono length:', categorized.chrono ? categorized.chrono.length : 'undefined');
@@ -546,7 +592,7 @@ function _populateOmniSections(filteredChits, visibleSections) {
             case "hst":
                 // HST Bar — implemented in task 7.1
                 if (typeof _renderOmniHST === 'function') {
-                    _renderOmniHST(contentEl, categorized.chrono, sectionConfig);
+                    _renderOmniHST(contentEl, categorized.chronoHst, sectionConfig);
                 }
                 break;
             case "weather":
@@ -557,15 +603,15 @@ function _populateOmniSections(filteredChits, visibleSections) {
                 break;
             case "hst_weather":
                 // Combined HST + Weather side by side
-                _renderOmniHSTWeatherCombo(contentEl, categorized.chrono, sectionConfig);
+                _renderOmniHSTWeatherCombo(contentEl, categorized.chronoHst, sectionConfig);
                 break;
             case "hst_temp_strip":
                 // HST bar with temperature color strip underneath
-                _renderOmniHSTTempStrip(contentEl, categorized.chrono, sectionConfig);
+                _renderOmniHSTTempStrip(contentEl, categorized.chronoHst, sectionConfig);
                 break;
             case "events_weather":
                 // Combined Events (chrono) + Weather side by side
-                _renderOmniEventsWeather(contentEl, categorized.chrono, sectionConfig);
+                _renderOmniEventsWeather(contentEl, categorized.chronoHst, sectionConfig);
                 break;
             case "chrono":
                 // Chrono Anchored — implemented in task 6.1
@@ -580,12 +626,14 @@ function _populateOmniSections(filteredChits, visibleSections) {
                 // On Deck — implemented in task 6.2
                 if (typeof _renderOmniOnDeck === 'function') {
                     _renderOmniOnDeck(contentEl, categorized.ondeck, _viSettings);
+                    _omniApplyLateStyle(contentEl, categorized.lateIds);
                 }
                 break;
             case "soon":
                 // Soon — implemented in task 6.3
                 if (typeof _renderOmniSoon === 'function') {
                     _renderOmniSoon(contentEl, categorized.soon, _viSettings);
+                    _omniApplyLateStyle(contentEl, categorized.lateIds);
                 }
                 break;
             case "email":
@@ -601,41 +649,43 @@ function _populateOmniSections(filteredChits, visibleSections) {
                 // Pinned Notes — implemented in task 9.1
                 if (typeof _renderOmniPinnedNotes === 'function') {
                     _renderOmniPinnedNotes(contentEl, categorized.pinned_notes, _viSettings);
+                    _omniApplyLateStyle(contentEl, categorized.lateIds);
                 }
                 break;
             case "pinned_checklists":
                 // Pinned Checklists — implemented in task 9.2
                 if (typeof _renderOmniPinnedChecklists === 'function') {
                     _renderOmniPinnedChecklists(contentEl, categorized.pinned_checklists, _viSettings);
+                    _omniApplyLateStyle(contentEl, categorized.lateIds);
                 }
                 break;
             case "pinned_all":
-                // Combined Pinned Notes + Checklists in one section
-                var allPinned = (categorized.pinned_notes || []).concat(categorized.pinned_checklists || []);
+                // Pinned Chits: any pinned chit not placed in another section, shown as a
+                // checklist, a note, or just its title
+                var allPinned = categorized.pinned_all || [];
                 if (allPinned.length > 0) {
-                    // Render checklists first, then notes
-                    var pinnedChecklists = categorized.pinned_checklists || [];
-                    var pinnedNotes = categorized.pinned_notes || [];
+                    var pinnedChecklists = allPinned.filter(_omniPinnedHasChecklist);
+                    var pinnedNotes = allPinned.filter(function(c) { return !_omniPinnedHasChecklist(c); });
                     if (pinnedChecklists.length > 0 && typeof _renderOmniPinnedChecklists === 'function') {
                         _renderOmniPinnedChecklists(contentEl, pinnedChecklists, _viSettings);
                     }
                     if (pinnedNotes.length > 0 && typeof _renderOmniPinnedNotes === 'function') {
-                        // Create a sub-container so notes append after checklists
+                        // Sub-container so notes append after checklists
                         var notesContainer = document.createElement('div');
                         notesContainer.className = 'omni-pinned-all-notes';
                         _renderOmniPinnedNotes(notesContainer, pinnedNotes, _viSettings);
                         contentEl.appendChild(notesContainer);
                     }
+                    _omniApplyLateStyle(contentEl, categorized.lateIds);
                 }
                 break;
         }
-
         // Hide empty sections based on per-section hideWhenEmpty setting
         if (sectionConfig.id !== "hst" && sectionConfig.id !== "weather" && sectionConfig.id !== "hst_weather" && sectionConfig.id !== "hst_temp_strip" && sectionConfig.id !== "events_weather") {
             var sectionEl = contentEl.parentElement;
             var items;
             if (sectionConfig.id === "pinned_all") {
-                items = (categorized.pinned_notes || []).concat(categorized.pinned_checklists || []);
+                items = categorized.pinned_all || [];
             } else {
                 var dataKey = sectionConfig.id === "pinned_notes" ? "pinned_notes" :
                               sectionConfig.id === "pinned_checklists" ? "pinned_checklists" :
@@ -798,6 +848,7 @@ function _renderOmniChrono(contentEl, chronoItems, viSettings) {
     // Filter out events that have fully ended (end time < now)
     var activeItems = chronoItems.filter(function(item) {
         if (!item.start) return false;
+        if (item.allDay) return true; // all-day events stay all day
         // Use end time if available, otherwise start + 1 hour
         var endTime = item.end || new Date(item.start.getTime() + 3600000);
         return endTime > now;
@@ -809,7 +860,7 @@ function _renderOmniChrono(contentEl, chronoItems, viSettings) {
         var cardEl = _buildItineraryEvent(item.chit, viSettings, { isPast: item.isPast });
 
         // Add time-until badge
-        var badge = _buildTimeUntilBadge(item.start, now);
+        var badge = item.allDay ? null : _buildTimeUntilBadge(item.start, now);
         if (badge) {
             cardEl.appendChild(badge);
         }
@@ -856,6 +907,12 @@ function _formatTimeUntil(minutes) {
     if (minutes < 60) return "in " + minutes + "m";
     var hours = Math.floor(minutes / 60);
     var mins = minutes % 60;
+    if (hours >= 24) {
+        // Week/month/year windows reach several days ahead
+        var days = Math.floor(hours / 24);
+        var restHours = hours % 24;
+        return restHours === 0 ? "in " + days + "d" : "in " + days + "d " + restHours + "h";
+    }
     if (mins === 0) return "in " + hours + "h";
     return "in " + hours + "h " + mins + "m";
 }
@@ -908,34 +965,10 @@ function _renderOmniReminders(contentEl, reminderChits, viSettings) {
     var todayEnd = new Date(today);
     todayEnd.setHours(23, 59, 59, 999);
 
-    // Separate into today's reminders and pinned (non-today) reminders
-    var todayReminders = [];
-    var pinnedReminders = [];
-    reminderChits.forEach(function(chit) {
-        var isToday = false;
-        if (chit.point_in_time) {
-            var pitDate = new Date(chit.point_in_time);
-            isToday = (pitDate >= today && pitDate <= todayEnd);
-        }
-        if (isToday) {
-            todayReminders.push(chit);
-        } else {
-            pinnedReminders.push(chit);
-        }
+    // Oldest first
+    var allOrdered = reminderChits.slice().sort(function(a, b) {
+        return new Date(a.point_in_time) - new Date(b.point_in_time);
     });
-
-    // Sort today's by point_in_time ascending
-    todayReminders.sort(function(a, b) {
-        return (a.point_in_time || '').localeCompare(b.point_in_time || '');
-    });
-
-    // Sort pinned by title
-    pinnedReminders.sort(function(a, b) {
-        return (a.title || '').localeCompare(b.title || '');
-    });
-
-    // Render today's reminders first, then pinned
-    var allOrdered = todayReminders.concat(pinnedReminders);
 
     allOrdered.forEach(function(chit) {
         var card = document.createElement('div');
@@ -959,11 +992,13 @@ function _renderOmniReminders(contentEl, reminderChits, viSettings) {
         if (chit.point_in_time) {
             var pitDate = new Date(chit.point_in_time);
             var isToday = (pitDate >= today && pitDate <= todayEnd);
-            if (isToday) {
-                timeColumn.textContent = (typeof formatTime === 'function') ? formatTime(pitDate) : (String(pitDate.getHours()).padStart(2, '0') + ':' + String(pitDate.getMinutes()).padStart(2, '0'));
-            } else {
-                timeColumn.textContent = pitDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-            }
+            // "at 2:00" (greyed) before its time, "since 2:00" (lit) after it; another day adds the short date
+            var timeText = (typeof formatTime === 'function') ? formatTime(pitDate) : (String(pitDate.getHours()).padStart(2, '0') + ':' + String(pitDate.getMinutes()).padStart(2, '0'));
+            var dayText = isToday ? '' : pitDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ';
+            var notYet = pitDate > now;
+            timeColumn.textContent = (notYet ? 'at ' : 'since ') + dayText + timeText;
+            card.classList.add(notYet ? 'omni-reminder-upcoming' : 'omni-reminder-active');
+            if (notYet) card.style.opacity = '0.6';
         } else {
             timeColumn.textContent = '—';
         }
@@ -2582,4 +2617,51 @@ function _hideOmniLockBtn() {
     if (btn) {
         btn.style.display = 'none';
     }
+    var windowSection = document.getElementById('section-omni-window');
+    if (windowSection) windowSection.style.display = 'none';
+}
+/* ── Timeline window control (sidebar) ───────────────────────────────────── */
+/**
+ * Shows the 1 hr / Day / Week / Month / Year buttons above the Order tool.
+ * The choice is remembered and re-renders the Omni View.
+ */
+function _showOmniWindowControl() {
+    var section = document.getElementById('section-omni-window');
+    if (!section) {
+        var orderSection = document.getElementById('section-order');
+        if (!orderSection || !orderSection.parentElement) return;
+        section = document.createElement('div');
+        section.className = 'sidebar-section';
+        section.id = 'section-omni-window';
+        var label = document.createElement('label');
+        label.className = 'sidebar-section-label';
+        label.textContent = 'Timeline';
+        section.appendChild(label);
+        var row = document.createElement('div');
+        row.className = 'omni-window-btns';
+        _omniWindowOptions.forEach(function(opt) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'action-button';
+            btn.dataset.window = opt.id;
+            btn.textContent = opt.label;
+            btn.addEventListener('click', function() {
+                try { localStorage.setItem(_omniWindowStorageKey, opt.id); } catch (e) { console.error('[OmniWindow] could not save', opt.id, e); }
+                _updateOmniWindowButtons();
+                if (typeof displayChits === 'function') displayChits();
+            });
+            row.appendChild(btn);
+        });
+        section.appendChild(row);
+        orderSection.parentElement.insertBefore(section, orderSection);
+    }
+    section.style.display = '';
+    _updateOmniWindowButtons();
+}
+/** Highlight the active timeline button. */
+function _updateOmniWindowButtons() {
+    var current = _omniGetWindow();
+    document.querySelectorAll('#section-omni-window .action-button').forEach(function(btn) {
+        btn.classList.toggle('active', btn.dataset.window === current);
+    });
 }

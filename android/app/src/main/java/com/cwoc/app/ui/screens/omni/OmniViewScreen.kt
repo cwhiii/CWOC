@@ -46,7 +46,12 @@ import com.cwoc.app.ui.components.CwocChitCardStyle
 import com.cwoc.app.ui.util.DateUtils
 import com.cwoc.app.ui.viewmodel.FilterSortViewModel
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.LocalDateTime
+import androidx.compose.ui.draw.alpha
+import com.cwoc.app.domain.omni.OmniDeduplicationEngine
+import com.cwoc.app.domain.omni.realChitId
+import com.cwoc.app.util.parseStoredDateTime
 
 // ─── Parchment Color Constants ──────────────────────────────────────────────────
 
@@ -105,7 +110,7 @@ private fun sectionLabel(type: OmniSectionType): String = when (type) {
     OmniSectionType.EMAIL -> "Email"
     OmniSectionType.PINNED_NOTES -> "Pinned Notes"
     OmniSectionType.PINNED_CHECKLISTS -> "Pinned Checklists"
-    OmniSectionType.PINNED_ALL -> "Pinned"
+    OmniSectionType.PINNED_ALL -> "Pinned Chits"
     else -> ""
 }
 
@@ -135,6 +140,8 @@ fun OmniViewScreen(
     val hstMode by viewModel.hstMode.collectAsState()
     val hstClockMode by viewModel.hstClockMode.collectAsState()
     val colorMode by viewModel.colorMode.collectAsState()
+    val lateIds by viewModel.lateIds.collectAsState()
+    val timelineWindow by viewModel.timelineWindow.collectAsState()
 
     // Apply sidebar filters to all chit lists EXCEPT email
     // (Web: emails bypass sidebar filters — they use the global chits array)
@@ -158,6 +165,12 @@ fun OmniViewScreen(
                 .fillMaxSize()
                 .padding(horizontal = 12.dp)
         ) {
+            item(key = "omni_timeline_window") {
+                OmniTimelineWindowSelector(
+                    selected = timelineWindow,
+                    onSelect = { viewModel.setTimelineWindow(it) }
+                )
+            }
             visibleSections.forEach { section ->
                 val isEmpty = isSectionEmpty(
                     section, hstItems, weatherData, chronoAnchored, reminders,
@@ -237,7 +250,7 @@ fun OmniViewScreen(
                                     OmniEmailCard(
                                         chit = chit,
                                         colorMode = colorMode,
-                                        onClick = { onNavigateToEditor(chit.id) }
+                                        onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                     )
                                 }
                                 item(key = "email_toggle") {
@@ -265,9 +278,10 @@ fun OmniViewScreen(
                             items(pinnedAll, key = { "pinned_all_${it.id}" }) { chit ->
                                 OmniPinnedAllCard(
                                     chit = chit,
+                                    isLate = chit.id in lateIds,
                                     typeIcon = viewModel.getPinnedTypeIcon(chit),
                                     colorMode = colorMode,
-                                    onClick = { onNavigateToEditor(chit.id) }
+                                    onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
                             }
                         }
@@ -285,7 +299,7 @@ fun OmniViewScreen(
                                 OmniReminderCard(
                                     chit = chit,
                                     colorMode = colorMode,
-                                    onClick = { onNavigateToEditor(chit.id) }
+                                    onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
                             }
                         }
@@ -303,7 +317,7 @@ fun OmniViewScreen(
                                 OmniChronoCard(
                                     chit = chit,
                                     colorMode = colorMode,
-                                    onClick = { onNavigateToEditor(chit.id) }
+                                    onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
                             }
                         }
@@ -320,8 +334,9 @@ fun OmniViewScreen(
                             items(soon, key = { "soon_${it.id}" }) { chit ->
                                 OmniSoonCard(
                                     chit = chit,
+                                    isLate = chit.id in lateIds,
                                     colorMode = colorMode,
-                                    onClick = { onNavigateToEditor(chit.id) }
+                                    onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
                             }
                         }
@@ -352,9 +367,10 @@ fun OmniViewScreen(
                             items(chits, key = { "${section.type}_${it.id}" }) { chit ->
                                 OmniChitCard(
                                     chit = chit,
+                                    isLate = chit.id in lateIds,
                                     colorMode = colorMode,
                                     sectionType = section.type,
-                                    onClick = { onNavigateToEditor(chit.id) }
+                                    onClick = { onNavigateToEditor(realChitId(chit.id)) }
                                 )
                             }
                         }
@@ -643,9 +659,9 @@ private fun OmniChronoCard(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Time column (start, else due, else point in time)
-        val chronoTime = chit.startDatetime ?: chit.dueDatetime ?: chit.pointInTime
+                val chronoTime = chit.startDatetime ?: chit.dueDatetime ?: chit.pointInTime
         Text(
-            text = chronoTime?.let { DateUtils.formatDisplayTime(it) } ?: "—",
+            text = if (chit.allDay) "All day" else omniTimeLabel(chronoTime),
             fontSize = 12.sp,
             color = textColor.copy(alpha = 0.8f),
             modifier = Modifier.width(70.dp)
@@ -660,11 +676,68 @@ private fun OmniChronoCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        // Time-until badge
-        chronoTime?.let { startDt ->
-            TimeUntilBadge(startDatetime = startDt)
+                // Time-until badge (not for all-day events)
+        if (!chit.allDay) {
+            chronoTime?.let { startDt ->
+                TimeUntilBadge(startDatetime = startDt)
+            }
         }
     }
+}
+
+// ─── Timeline window selector (1 hr / Day / Week / Month / Year) ─────────────────
+
+private val omniWindowOptions = listOf(
+    OmniDeduplicationEngine.WINDOW_HOUR to "1 hr",
+    OmniDeduplicationEngine.WINDOW_DAY to "Day",
+    OmniDeduplicationEngine.WINDOW_WEEK to "Week",
+    OmniDeduplicationEngine.WINDOW_MONTH to "Month",
+    OmniDeduplicationEngine.WINDOW_YEAR to "Year"
+)
+
+/** Row of five buttons that sets how far ahead every Omni section looks. */
+@Composable
+private fun OmniTimelineWindowSelector(selected: String, onSelect: (String) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        omniWindowOptions.forEach { (id, label) ->
+            val isSelected = id == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isSelected) OmniColors.LightCream else OmniColors.SaddleBrown)
+                    .border(1.dp, OmniColors.MediumBrown, RoundedCornerShape(6.dp))
+                    .clickable { onSelect(id) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isSelected) OmniColors.NearBlack else OmniColors.LightCream
+                )
+            }
+        }
+    }
+}
+
+/** Red border on overdue tasks (same red as the web's overdue border). */
+private fun Modifier.omniLateBorder(isLate: Boolean): Modifier =
+    if (isLate) this.border(2.dp, OmniColors.PastBadgeBorder, RoundedCornerShape(6.dp)) else this
+
+/** Time of day for a stored datetime; other days get a short weekday in front (week/month/year windows). */
+private fun omniTimeLabel(datetime: String?): String {
+    if (datetime.isNullOrBlank()) return "—"
+    val time = DateUtils.formatDisplayTime(datetime)
+    val date = parseStoredDateTime(datetime)?.toLocalDate() ?: return time
+    return if (date == LocalDate.now()) time
+    else date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()) + " " + time
 }
 
 // ─── Reminder Card ──────────────────────────────────────────────────────────────
@@ -675,11 +748,14 @@ private fun OmniReminderCard(
     colorMode: String,
     onClick: () -> Unit
 ) {
-    val bgColor = resolveCardColor(chit, colorMode, "reminders")
+        val bgColor = resolveCardColor(chit, colorMode, "reminders")
     val textColor = CwocChitCardStyle.contrastTextColor(bgColor)
-
+    // Greyed before its time ("at 2:00 PM"), lit after ("since 2:00 PM")
+    val reminderTime = parseStoredDateTime(chit.pointInTime)
+    val notYet = reminderTime != null && reminderTime.isAfter(LocalDateTime.now())
     Row(
         modifier = Modifier
+            .alpha(if (notYet) 0.6f else 1f)
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(6.dp))
@@ -692,13 +768,12 @@ private fun OmniReminderCard(
         Text(text = "📌", fontSize = 14.sp)
         Spacer(modifier = Modifier.width(6.dp))
         // Time column
-        Text(
-            text = chit.startDatetime?.let { DateUtils.formatDisplayTime(it) }
-                ?: chit.dueDatetime?.let { DateUtils.formatDisplayTime(it) }
-                ?: "—",
+                Text(
+            text = (if (notYet) "at " else "since ") + omniTimeLabel(chit.pointInTime),
             fontSize = 12.sp,
+            fontWeight = if (notYet) FontWeight.Normal else FontWeight.SemiBold,
             color = textColor.copy(alpha = 0.8f),
-            modifier = Modifier.width(70.dp)
+            modifier = Modifier.width(96.dp)
         )
         // Title
         Text(
@@ -711,7 +786,7 @@ private fun OmniReminderCard(
             modifier = Modifier.weight(1f)
         )
         // Time-until badge (supports negative)
-        val targetTime = chit.startDatetime ?: chit.dueDatetime
+                val targetTime = chit.pointInTime ?: chit.startDatetime ?: chit.dueDatetime
         if (targetTime != null) {
             ReminderTimeUntilBadge(targetDatetime = targetTime)
         }
@@ -723,6 +798,7 @@ private fun OmniReminderCard(
 @Composable
 private fun OmniSoonCard(
     chit: ChitEntity,
+    isLate: Boolean = false,
     colorMode: String,
     onClick: () -> Unit
 ) {
@@ -735,6 +811,7 @@ private fun OmniSoonCard(
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bgColor)
+            .omniLateBorder(isLate)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -771,6 +848,7 @@ private fun OmniSoonCard(
 @Composable
 private fun OmniChitCard(
     chit: ChitEntity,
+    isLate: Boolean = false,
     colorMode: String,
     sectionType: OmniSectionType,
     onClick: () -> Unit
@@ -790,6 +868,7 @@ private fun OmniChitCard(
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bgColor)
+            .omniLateBorder(isLate)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -946,6 +1025,7 @@ private fun OmniEmailPageButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun OmniPinnedAllCard(
     chit: ChitEntity,
+    isLate: Boolean = false,
     typeIcon: String,
     colorMode: String,
     onClick: () -> Unit
@@ -959,6 +1039,7 @@ private fun OmniPinnedAllCard(
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(bgColor)
+            .omniLateBorder(isLate)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1149,6 +1230,12 @@ private fun computeTimeUntil(startDatetime: String): String {
     return when {
         diffMin <= 5 -> "now"
         diffMin < 60 -> "in ${diffMin}m"
+                diffMin >= 24 * 60 -> {
+            // Week/month/year windows reach several days ahead
+            val d = diffMin / (24 * 60)
+            val h = (diffMin % (24 * 60)) / 60
+            if (h == 0) "in ${d}d" else "in ${d}d ${h}h"
+        }
         else -> {
             val h = diffMin / 60
             val m = diffMin % 60

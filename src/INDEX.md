@@ -114,6 +114,7 @@ All migrations run at startup. Each checks if the column/table already exists be
 | `migrate_add_alerts()` | Add `alerts` JSON column |
 | `migrate_add_calendar_snap()` | Add `calendar_snap` setting column |
 | `migrate_add_recurrence_fields()` | Add `recurrence_rule`, `recurrence_exceptions`, `recurrence_id` columns |
+| `migrate_reset_omni_layout_new_default()` | One-time (via `run_once`): sets every user's `omni_layout` to NULL so the new default Omni layout applies |
 | `migrate_add_work_hours()` | Add work hours, week start, enabled periods, and related settings columns |
 | `migrate_add_saved_locations()` | Add `saved_locations` setting column |
 | `init_contacts_table()` | Create the `contacts` table |
@@ -2520,7 +2521,12 @@ Omni View rendering, HST bar, section orchestration, email pagination, and filte
 | `displayOmniView(filteredChits)` | Main entry point — builds two-column layout with configurable sections |
 | `_buildOmniSection(sectionConfig, widthClass)` | Builds a section wrapper element with header |
 | `_populateOmniSections(filteredChits, visibleSections)` | Routes chits to section renderers |
-| `_omniDeduplicateChits(filteredChits)` | Categorizes chits into sections with strict deduplication; expands repeating chits and puts today's Point in Time chits in Chrono Anchored |
+| `_omniGetWindow()` / `_omniWindowEnd(now, windowId)` / `_omniWindowDays(windowId)` | Timeline window (1 hr / Day / Week / Month / Year, default Day, saved in localStorage): current choice, how far ahead it reaches, and its length in days for habits |
+| `_omniRank(value, order)` / `_omniHasUnfinishedPrereq(chit, chitsById)` / `_omniDueInfo(chit, today, now)` | Sort rank for Priority/Severity, prerequisite check, and due date + late flag |
+| `_omniDeduplicateChits(filteredChits, opts)` | Assigns each chit to exactly one section in priority order: email, habits, Reminders (Point in Time), Chrono Anchored (status-less events), On Deck (tasks, Due chits), Soon (when shown), then Pinned Chits / Pinned Notes / Pinned Checklists (lowest priority). Expands repeating chits over the window |
+| `_omniApplyLateStyle(contentEl, lateIds)` | Red/late border on overdue task cards |
+| `_omniPinnedHasChecklist(chit)` | True when a pinned chit has checklist items (splits Pinned Chits into checklists and notes) |
+| `_showOmniWindowControl()` / `_updateOmniWindowButtons()` | Timeline buttons in the sidebar above Order (shown only in the Omni View) |
 | `_renderOmniChrono(contentEl, chronoItems, viSettings)` | Chrono Anchored section renderer |
 | `_buildTimeUntilBadge(startTime, now)` | Creates time-until badge element |
 | `_formatTimeUntil(minutes)` | Formats minutes into readable badge string |
@@ -5232,5 +5238,7 @@ shared-auth.js            ← MUST load first (getCurrentUser, isAdmin, waitForA
 |------|-------------|
 | `AlertEphemeralButton(on, locked, onToggle)` (`ui/components/AlertCardControls.kt`) | 🗑 Ephemeral Alarm button (grey off, red on, locked while repeat days are set; long-press shows the explanation) used on the independent alarm card and in the editor's Alerts zone |
 | `AlarmDayCircle(day, selected, onClick)` (`ui/components/AlertCardControls.kt`) | Day-of-week circle (initial letter; green on, grey/red off). Used by the independent alarm card and by the custom repeat days in `DateZone.kt` (`InlineRecurrenceRow`, ordered by the `weekStartDay` setting) |
+| `OmniDeduplicationEngine.deduplicate(filteredChits, allChits, weekStartDay, visible, windowId)` (`domain/omni/`) | App port of the web section rules: one section per chit, Pinned lowest priority; repeating chits become `<id>_v_<date>` copies (`realChitId()` gives the real id); `windowEnd()` is the timeline window |
+| `OmniViewViewModel.setTimelineWindow(id)` / `lateIds` | App timeline window (saved in preferences) and overdue-task ids; the Omni screen shows the 1 hr / Day / Week / Month / Year buttons at the top |
 | `nextRecurringFireMillis(...)` (`notification/NotificationScheduler.kt`) | Fire time of the next upcoming occurrence of a recurring chit's notification alert (uses `RecurrenceEngine`; honors broken-off/completed exceptions) |
 | Removal | Done by the server when the notification's Dismiss reports `dismissed` (`AlarmReceiver.reportAlertState` → `AlertStateSync.report`); the app picks it up from the `chits_changed` / `standalone_alerts_changed` broadcast |

@@ -82,7 +82,7 @@ val ALL_OMNI_SECTIONS = listOf(
     OmniSection("email", "📧 Email"),
     OmniSection("pinned_notes", "📝 Pinned Notes"),
     OmniSection("pinned_checklists", "☑️ Pinned Checklists"),
-    OmniSection("pinned_all", "📌 Pinned (Notes + Checklists)")
+    OmniSection("pinned_all", "📌 Pinned Chits (any pinned chit not shown elsewhere)")
 )
 
 /**
@@ -105,9 +105,9 @@ private enum class OmniZone {
 fun getDefaultOmniLayout(): OmniLayout {
     return OmniLayout(
         fullWidth = listOf("hst", "weather"),
-        leftColumn = listOf("chrono", "reminders", "ondeck", "soon", "email"),
-        rightColumn = listOf("pinned_notes", "pinned_checklists"),
-        unused = listOf("hst_weather", "hst_temp_strip", "events_weather", "pinned_all")
+        leftColumn = listOf("ondeck", "chrono", "email"),
+        rightColumn = listOf("reminders", "pinned_all"),
+        unused = listOf("hst_weather", "hst_temp_strip", "events_weather", "soon", "pinned_notes", "pinned_checklists")
     )
 }
 

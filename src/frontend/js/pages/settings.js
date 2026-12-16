@@ -1128,14 +1128,14 @@ var _omniLayoutAreas = [
   { id: 'hst_weather', label: '📊🌤️ HST + Weather', width: 'full', visible: false, column: null, hideWhenEmpty: true },
   { id: 'hst_temp_strip', label: '📊🌡️ HST Weather Strip', width: 'full', visible: false, column: null, hideWhenEmpty: true },
   { id: 'events_weather', label: '🗓️🌤️ Events & Weather', width: 'full', visible: false, column: null, hideWhenEmpty: true },
-  { id: 'chrono', label: '⏰ Chrono Anchored', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
-  { id: 'reminders', label: '📢 Reminders', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
   { id: 'ondeck', label: '🔜 On Deck', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
-  { id: 'soon', label: '🗓️ Soon', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
+  { id: 'chrono', label: '⏰ Chrono Anchored', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
   { id: 'email', label: '📧 Email', width: 'half', visible: true, column: 'left', hideWhenEmpty: true },
-  { id: 'pinned_notes', label: '📝 Pinned Notes', width: 'half', visible: true, column: 'right', hideWhenEmpty: true },
-  { id: 'pinned_checklists', label: '☑️ Pinned Checklists', width: 'half', visible: true, column: 'right', hideWhenEmpty: true },
-  { id: 'pinned_all', label: '📌 Pinned (Notes + Checklists)', width: 'half', visible: false, column: 'right', hideWhenEmpty: true }
+  { id: 'reminders', label: '📢 Reminders', width: 'half', visible: true, column: 'right', hideWhenEmpty: true },
+  { id: 'pinned_all', label: '📌 Pinned Chits (any pinned chit not shown elsewhere)', width: 'half', visible: true, column: 'right', hideWhenEmpty: true },
+  { id: 'soon', label: '🗓 Soon', width: 'half', visible: false, column: 'left', hideWhenEmpty: true },
+  { id: 'pinned_notes', label: '📝 Pinned Notes', width: 'half', visible: false, column: 'right', hideWhenEmpty: true },
+  { id: 'pinned_checklists', label: '☑ Pinned Checklists', width: 'half', visible: false, column: 'right', hideWhenEmpty: true }
 ];
 
 var _omniLayoutState = null;
