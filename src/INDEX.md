@@ -2525,6 +2525,7 @@ Omni View rendering, HST bar, section orchestration, email pagination, and filte
 | `_omniRank(value, order)` / `_omniHasUnfinishedPrereq(chit, chitsById)` / `_omniDueInfo(chit, today, now)` | Sort rank for Priority/Severity, prerequisite check, and due date + late flag |
 | `_omniDeduplicateChits(filteredChits, opts)` | Assigns each chit to exactly one section in priority order: email, habits, Reminders (Point in Time), Chrono Anchored (status-less events), On Deck (tasks, Due chits), Soon (when shown), then Pinned Chits / Pinned Notes / Pinned Checklists (lowest priority). Expands repeating chits over the window |
 | `_omniApplyLateStyle(contentEl, lateIds)` | Red/late border on overdue task cards |
+| `_omniApplyNotYetStyle(contentEl, notYetIds)` | Greys out On Deck cards for tasks whose Start hasn't arrived yet |
 | `_omniSetChronoTimeLabel(cardEl, item)` | Chrono Anchored time column by timeline: time (1 hr/Day), day + time (Week), date only (Month/Year) |
 | `_omniGetDatedOnly()` / `_buildOmniDatedToggle()` | On Deck "Undated" toggle (on = show tasks without a date, the default; the saved value 1 means hide them; alarm day-circle look, tooltip "Show the ones without dates") |
 | `_omniPinnedHasChecklist(chit)` | True when a pinned chit has checklist items (splits Pinned Chits into checklists and notes) |

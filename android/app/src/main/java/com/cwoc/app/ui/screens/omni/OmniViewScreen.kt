@@ -148,7 +148,8 @@ fun OmniViewScreen(
     val hstMode by viewModel.hstMode.collectAsState()
     val hstClockMode by viewModel.hstClockMode.collectAsState()
     val colorMode by viewModel.colorMode.collectAsState()
-    val lateIds by viewModel.lateIds.collectAsState()
+        val lateIds by viewModel.lateIds.collectAsState()
+    val notYetIds by viewModel.notYetIds.collectAsState()
         val timelineWindow by viewModel.timelineWindow.collectAsState()
     val datedOnly by viewModel.datedOnly.collectAsState()
 
@@ -379,9 +380,10 @@ fun OmniViewScreen(
                             }
                         } else {
                             items(chits, key = { "${section.type}_${it.id}" }) { chit ->
-                                OmniChitCard(
+                                                                OmniChitCard(
                                     chit = chit,
                                     isLate = chit.id in lateIds,
+                                    isNotYet = chit.id in notYetIds,
                                     colorMode = colorMode,
                                     sectionType = section.type,
                                     onClick = { onNavigateToEditor(realChitId(chit.id)) }
@@ -934,6 +936,7 @@ private fun OmniSoonCard(
 private fun OmniChitCard(
     chit: ChitEntity,
     isLate: Boolean = false,
+    isNotYet: Boolean = false,
     colorMode: String,
     sectionType: OmniSectionType,
     onClick: () -> Unit
@@ -949,6 +952,7 @@ private fun OmniChitCard(
 
     Row(
         modifier = Modifier
+            .alpha(if (isNotYet) 0.6f else 1f)
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .clip(RoundedCornerShape(6.dp))

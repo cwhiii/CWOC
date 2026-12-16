@@ -50,7 +50,7 @@ var _omniSectionMeta = {
     events_weather: { label: "Events & Weather", icon: "🗓🌤", description: "Today's timed events and the weather side by side." },
     chrono: { label: "Chrono Anchored", icon: "⏰", description: "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence." },
     reminders: { label: "Reminders", icon: "📢", description: "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until you press ✔; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence." },
-    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks, tasks with unfinished prerequisites, and tasks with a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates." },
+    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks and tasks with unfinished prerequisites are left out. A task whose Start hasn't arrived yet is shown greyed out (like an upcoming reminder). Use the Undated toggle to show or hide tasks without dates." },
     soon: { label: "Soon", icon: "🗓", description: "Tasks due after today (and habits not due today) inside the Timeline you picked." },
     email: { label: "Email", icon: "📧", description: "Your newest unread inbox emails from every account." },
     pinned_notes: { label: "Pinned Notes", icon: "📝", description: "Pinned chits with a note that don't appear in another section." },
@@ -358,7 +358,7 @@ function _omniDeduplicateChits(filteredChits, opts) {
     var windowId = opts.windowId || _omniGetWindow();
     var result = {
         email: [], reminders: [], chrono: [], chronoHst: [], ondeck: [], soon: [],
-        pinned_notes: [], pinned_checklists: [], pinned_all: [], lateIds: new Set()
+        pinned_notes: [], pinned_checklists: [], pinned_all: [], lateIds: new Set(), notYetIds: new Set()
     };
     var placedIds = new Set();
     var now = new Date();
@@ -480,6 +480,7 @@ function _omniDeduplicateChits(filteredChits, opts) {
         var onDeck = false;
         var sortDate = null;
         var late = false;
+        var notYet = false;
         if (hasDue) {
             var info = _omniDueInfo(chit, today, now);
             if (isNaN(info.due.getTime())) return;
@@ -491,7 +492,10 @@ function _omniDeduplicateChits(filteredChits, opts) {
                 onDeck = true; // no date
             } else {
                 var s = chit.start_datetime_obj || new Date(chit.start_datetime);
-                onDeck = s <= now; // Start = "can't do before"
+                // Everything inside the timeline shows; one whose Start hasn't arrived yet is greyed
+                // (Start = "can't do before")
+                onDeck = s <= windowEnd;
+                notYet = s > now;
                 var e = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : null);
                 sortDate = e || s; // a task with only a Start still counts as dated
             }
@@ -502,6 +506,7 @@ function _omniDeduplicateChits(filteredChits, opts) {
         if (!onDeck) return;
         seen.add(dedupId);
         deckItems.push({ type: isTask ? 'task' : 'event', chit: chit, dueDate: sortDate, late: late });
+        if (notYet) result.notYetIds.add(chit.id);
         if (late) result.lateIds.add(chit.id);
         placedIds.add(chit.id);
     });
@@ -592,6 +597,16 @@ function _omniDeduplicateChits(filteredChits, opts) {
     });
     return result;
 }
+/** Greyed-out cards for On Deck tasks that can't be started yet (like upcoming reminders). */
+function _omniApplyNotYetStyle(contentEl, notYetIds) {
+    if (!contentEl || !notYetIds || notYetIds.size === 0) return;
+    contentEl.querySelectorAll('[data-chit-id]').forEach(function(card) {
+        if (notYetIds.has(card.dataset.chitId)) {
+            card.style.opacity = '0.6';
+            card.classList.add('omni-deck-upcoming');
+        }
+    });
+}
 /** Red/late border on cards for overdue tasks (same colour setting as the itinerary view). */
 function _omniApplyLateStyle(contentEl, lateIds) {
     if (!contentEl || !lateIds || lateIds.size === 0) return;
@@ -668,6 +683,7 @@ function _populateOmniSections(filteredChits, visibleSections) {
                 if (typeof _renderOmniOnDeck === 'function') {
                     _renderOmniOnDeck(contentEl, categorized.ondeck, _viSettings);
                     _omniApplyLateStyle(contentEl, categorized.lateIds);
+                    _omniApplyNotYetStyle(contentEl, categorized.notYetIds);
                 }
                 break;
             case "soon":

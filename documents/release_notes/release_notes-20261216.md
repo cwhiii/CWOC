@@ -1,4 +1,6 @@
 # Release Notes — 2026-12-16
+## cwoc_server-20261216_0957
+Omni View: On Deck now shows every task inside the chosen timeline, including tasks whose Start hasn't arrived yet, which appear greyed out like upcoming reminders. Web, mobile and app.
 ## cwoc_server-20261216_0936
 Omni View: Blocked tasks no longer show in On Deck. Web, mobile and app.
 ## cwoc_server-20261216_0932

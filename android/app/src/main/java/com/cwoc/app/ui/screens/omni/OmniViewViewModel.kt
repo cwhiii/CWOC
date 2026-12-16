@@ -147,6 +147,9 @@ class OmniViewViewModel @Inject constructor(
     // Overdue tasks (red border) and the timeline window (1 hr / Day / Week / Month / Year)
     private val _lateIds = MutableStateFlow<Set<String>>(emptySet())
     val lateIds: StateFlow<Set<String>> = _lateIds.asStateFlow()
+    // On Deck tasks whose Start hasn't arrived yet (shown greyed out)
+    private val _notYetIds = MutableStateFlow<Set<String>>(emptySet())
+    val notYetIds: StateFlow<Set<String>> = _notYetIds.asStateFlow()
     private val prefs = context.getSharedPreferences("omni_view_prefs", Context.MODE_PRIVATE)
     private val _timelineWindow = MutableStateFlow(
         prefs.getString("timeline_window", OmniDeduplicationEngine.WINDOW_DAY) ?: OmniDeduplicationEngine.WINDOW_DAY
@@ -524,6 +527,7 @@ class OmniViewViewModel @Inject constructor(
                 _pinnedChecklists.value = deduped.pinnedChecklists
                 _pinnedAll.value = deduped.pinnedAll
                 _lateIds.value = deduped.lateIds
+                _notYetIds.value = deduped.notYetIds
                 // HST items use their own filter (visual timeline, not a content section)
                 _hstItems.value = filterHstItems(activeChits, now, zone)
             }
@@ -703,7 +707,7 @@ class OmniViewViewModel @Inject constructor(
             OmniSectionType.HST_TEMP_STRIP -> "The HST strip timeline with a temperature colour strip under it."
             OmniSectionType.CHRONO_ANCHORED -> "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence."
             OmniSectionType.REMINDERS -> "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until completed; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence."
-            OmniSectionType.ON_DECK -> "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks, tasks with unfinished prerequisites, and tasks with a Start still in the future are left out. Use the Undated toggle to show or hide tasks without dates."
+            OmniSectionType.ON_DECK -> "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Blocked tasks and tasks with unfinished prerequisites are left out. A task whose Start hasn't arrived yet is shown greyed out (like an upcoming reminder). Use the Undated toggle to show or hide tasks without dates."
             OmniSectionType.SOON -> "Tasks due after today (and habits not due today) inside the Timeline you picked."
             OmniSectionType.EMAIL -> "Your newest unread inbox emails from every account."
             OmniSectionType.PINNED_NOTES -> "Pinned chits with a note that don't appear in another section."

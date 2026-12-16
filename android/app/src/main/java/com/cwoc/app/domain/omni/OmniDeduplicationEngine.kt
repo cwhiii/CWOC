@@ -31,7 +31,9 @@ data class DeduplicatedSections(
     /** Pinned Chits: any pinned chit not placed in another section. */
     val pinnedAll: List<ChitEntity>,
     /** Ids of overdue tasks (shown with the red/late border). */
-    val lateIds: Set<String>
+    val lateIds: Set<String>,
+    /** Ids of On Deck tasks whose Start hasn't arrived yet (shown greyed out). */
+    val notYetIds: Set<String>
 )
 
 /** The chit id behind a repeating-chit copy ("<id>_v_<date>"), or the id itself. */
@@ -48,7 +50,7 @@ fun realChitId(id: String): String = id.substringBefore("_v_")
  *   4. Status = none with Start/End → Chrono Anchored (not yet ended, starting inside the window;
  *      all-day first)
  *   5. Tasks: unfinished Status, no unfinished prerequisite, and (no date, or Due inside the window
- *      or late, or Start has arrived); plus status-less chits with a Due date → On Deck
+ *      or late, or Start inside the window; a Start not yet arrived is shown greyed); plus status-less chits with a Due date → On Deck
  *      (Soon holds the ones due after today when shown)
  *   6. Any pinned chit not placed above → Pinned Chits / Pinned Notes / Pinned Checklists
  *
@@ -115,6 +117,7 @@ object OmniDeduplicationEngine {
         val pinnedChecklists = mutableListOf<ChitEntity>()
         val pinnedAll = mutableListOf<ChitEntity>()
         val lateIds = mutableSetOf<String>()
+        val notYetIds = mutableSetOf<String>()
         val placedIds = mutableSetOf<String>()
 
         val now = LocalDateTime.now()
@@ -232,6 +235,7 @@ object OmniDeduplicationEngine {
             var onDeckEligible = false
             var sortDate: LocalDateTime? = null
             var late = false
+            var notYet = false
             if (hasDue) {
                 val due = parseStoredDateTime(chit.dueDatetime) ?: return@forEach
                 val hasTime = due.hour > 0 || due.minute > 0
@@ -243,7 +247,10 @@ object OmniDeduplicationEngine {
                     onDeckEligible = true // no date
                 } else {
                     val start = parseStoredDateTime(chit.startDatetime) ?: return@forEach
-                    onDeckEligible = !start.isAfter(now) // Start = "can't do before"
+                    // Everything inside the timeline shows; one whose Start hasn't arrived yet is greyed
+                    // (Start = "can't do before")
+                    onDeckEligible = !start.isAfter(windowEnd)
+                    notYet = start.isAfter(now)
                     sortDate = parseStoredDateTime(chit.endDatetime) ?: start // a task with only a Start still counts as dated
                 }
             }
@@ -254,6 +261,7 @@ object OmniDeduplicationEngine {
             seen.add(chit.id)
             deckItems.add(DeckItem(chit, sortDate, late))
             if (late) lateIds.add(chit.id)
+            if (notYet) notYetIds.add(chit.id)
             placedIds.add(baseId)
         }
 
@@ -330,7 +338,8 @@ object OmniDeduplicationEngine {
             pinnedNotes = pinnedNotes,
             pinnedChecklists = pinnedChecklists,
             pinnedAll = pinnedAll,
-            lateIds = lateIds
+            lateIds = lateIds,
+            notYetIds = notYetIds
         )
     }
 
