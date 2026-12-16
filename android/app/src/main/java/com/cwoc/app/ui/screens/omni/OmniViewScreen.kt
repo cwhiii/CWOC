@@ -49,6 +49,14 @@ import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalDateTime
 import androidx.compose.ui.draw.alpha
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.cwoc.app.ui.components.AlarmDayColors
+import com.cwoc.app.ui.components.AlertCardControls
 import com.cwoc.app.domain.omni.OmniDeduplicationEngine
 import com.cwoc.app.domain.omni.realChitId
 import com.cwoc.app.util.parseStoredDateTime
@@ -141,7 +149,8 @@ fun OmniViewScreen(
     val hstClockMode by viewModel.hstClockMode.collectAsState()
     val colorMode by viewModel.colorMode.collectAsState()
     val lateIds by viewModel.lateIds.collectAsState()
-    val timelineWindow by viewModel.timelineWindow.collectAsState()
+        val timelineWindow by viewModel.timelineWindow.collectAsState()
+    val datedOnly by viewModel.datedOnly.collectAsState()
 
     // Apply sidebar filters to all chit lists EXCEPT email
     // (Web: emails bypass sidebar filters — they use the global chits array)
@@ -355,8 +364,12 @@ fun OmniViewScreen(
                             pinnedChecklists = pinnedChecklists
                         )
 
-                        item(key = "${section.type}_header") {
-                            OmniSectionHeader(type = section.type)
+                                                item(key = "${section.type}_header") {
+                            OmniSectionHeader(
+                                type = section.type,
+                                datedOnly = datedOnly,
+                                onDatedOnlyChange = if (section.type == OmniSectionType.ON_DECK) { v -> viewModel.setDatedOnly(v) } else null
+                            )
                         }
 
                         if (chits.isEmpty() && !section.hideWhenEmpty) {
@@ -390,16 +403,27 @@ fun OmniViewScreen(
 
 // ─── Section Header (Pill Capsule with Icon) ────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun OmniSectionHeader(type: OmniSectionType) {
+private fun OmniSectionHeader(
+    type: OmniSectionType,
+    datedOnly: Boolean = false,
+    onDatedOnlyChange: ((Boolean) -> Unit)? = null
+) {
     val icon = sectionIcon(type)
     val label = sectionLabel(type)
     if (label.isEmpty()) return
-
+    val context = LocalContext.current
+    val description = OmniViewViewModel.sectionDescription(type)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            // Long-press explains what the section holds (the app's version of hover text)
+            .combinedClickable(
+                onClick = {},
+                onLongClick = { Toast.makeText(context, description, Toast.LENGTH_LONG).show() }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -420,18 +444,56 @@ private fun OmniSectionHeader(type: OmniSectionType) {
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
-            Text(
+                        Text(
                 text = label,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = OmniColors.NearBlack
             )
         }
+        // On Deck: "Dated" toggle (alarm day-circle colours; long-press: "Hide the ones without dates")
+        if (onDatedOnlyChange != null) {
+            OmniDatedToggle(
+                on = datedOnly,
+                onToggle = { onDatedOnlyChange(!datedOnly) },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+    }
+}
+
+/** Green when on, grey when off, same colours as the independent alarm day circles. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OmniDatedToggle(on: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(AlertCardControls.ControlHeight)
+            .alpha(if (on) 1f else 0.5f)
+            .clip(RoundedCornerShape(50))
+            .background(if (on) AlarmDayColors.OnBackground else AlarmDayColors.OffBackground)
+            .border(1.dp, if (on) AlarmDayColors.OnBorder else AlarmDayColors.OffBorder, RoundedCornerShape(50))
+            .combinedClickable(
+                onClick = onToggle,
+                onLongClick = { Toast.makeText(context, "Hide the ones without dates", Toast.LENGTH_SHORT).show() }
+            )
+            .padding(horizontal = 12.dp)
+            .semantics { contentDescription = "Dated: hide the ones without dates, ${if (on) "on" else "off"}" }
+    ) {
+        Text(
+            text = "Dated",
+            fontSize = 14.sp,
+            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+            color = if (on) AlarmDayColors.OnText else AlarmDayColors.OffText
+        )
     }
 }
 
 // ─── HST Bar (Gradient Fill Timeline) ───────────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OmniHstBar(
     items: List<HstItem>,
@@ -452,6 +514,7 @@ private fun OmniHstBar(
         }
     }
 
+    val hstContext = LocalContext.current
     val showChits = hstMode == "chits" || hstMode == "both"
 
     Box(
@@ -461,7 +524,10 @@ private fun OmniHstBar(
             .clip(RoundedCornerShape(6.dp))
             .background(OmniColors.Parchment)
             .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(6.dp))
-            .clickable(onClick = onBarClick)
+            .combinedClickable(
+                onClick = onBarClick,
+                onLongClick = { Toast.makeText(hstContext, OmniViewViewModel.sectionDescription(OmniSectionType.HST), Toast.LENGTH_LONG).show() }
+            )
     ) {
         // Fill gradient
         Box(
@@ -539,11 +605,13 @@ private fun formatHstTimeText(clockMode: String): String {
 
 // ─── Weather Bar ────────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun OmniWeatherBar(
     data: OmniWeatherData?,
     onClick: () -> Unit
 ) {
+    val weatherContext = LocalContext.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -554,7 +622,10 @@ private fun OmniWeatherBar(
                 )
             )
             .border(2.dp, OmniColors.SaddleBrown, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { Toast.makeText(weatherContext, OmniViewViewModel.sectionDescription(OmniSectionType.WEATHER), Toast.LENGTH_LONG).show() }
+            )
             .padding(8.dp)
     ) {
         if (data == null) {

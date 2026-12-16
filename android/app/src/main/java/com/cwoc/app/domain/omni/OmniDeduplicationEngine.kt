@@ -98,13 +98,15 @@ object OmniDeduplicationEngine {
      * @param visible Ids of the sections currently shown (null = all); decides where pinned chits go
      *                and whether Soon is used.
      * @param windowId Timeline window (see WINDOW_*), default day.
+     * @param datedOnly On Deck's Dated toggle: hide the tasks that have no date.
      */
     fun deduplicate(
         filteredChits: List<ChitEntity>,
         allChits: List<ChitEntity>,
         weekStartDay: String? = null,
         visible: Set<String>? = null,
-        windowId: String = WINDOW_DAY
+        windowId: String = WINDOW_DAY,
+        datedOnly: Boolean = false
     ): DeduplicatedSections {
         val email = mutableListOf<ChitEntity>()
         val onDeck = mutableListOf<ChitEntity>()
@@ -242,7 +244,7 @@ object OmniDeduplicationEngine {
                 } else {
                     val start = parseStoredDateTime(chit.startDatetime) ?: return@forEach
                     onDeckEligible = !start.isAfter(now) // Start = "can't do before"
-                    sortDate = parseStoredDateTime(chit.endDatetime)
+                    sortDate = parseStoredDateTime(chit.endDatetime) ?: start // a task with only a Start still counts as dated
                 }
             }
             if (onDeckEligible && isTask && hasUnfinishedPrerequisite(chit, allById)) onDeckEligible = false
@@ -253,26 +255,38 @@ object OmniDeduplicationEngine {
             placedIds.add(baseId)
         }
 
-        // Reminders: oldest first
-        val reminders = reminderItems.sortedBy { it.second }.map { it.first }
+        // Reminders: oldest first. A repeating reminder shows only its soonest occurrence.
+        val seenSeries = mutableSetOf<String>()
+        val reminders = reminderItems.sortedBy { it.second }.map { it.first }.filter { chit ->
+            val base = realChitId(chit.id)
+            base == chit.id || seenSeries.add(base)
+        }
         // Chrono: all-day first, then by start time
         val chrono = chronoItems
             .sortedWith(compareBy<Triple<ChitEntity, LocalDateTime, Boolean>>({ !it.third }, { it.second }))
             .map { it.first }
 
-        // On Deck order: late first, then soonest Due/End, then undated; ties by Priority then Severity
-        val sortedDeck = deckItems.sortedWith(
-            compareBy<DeckItem>({ !it.late }, { it.sortDate == null }, { it.sortDate ?: LocalDateTime.MAX },
-                { rank(it.chit.priority, PRIORITY_ORDER) }, { rank(it.chit.severity, SEVERITY_ORDER) })
-        )
+        // On Deck order: habits first (added above), then tasks with a date (soonest to latest; late
+        // ones are the earliest and show red), then tasks without a date; ties by Priority then Severity.
+        // The Dated toggle hides the tasks without a date.
+        val sortedDeck = deckItems
+            .filter { !datedOnly || it.sortDate != null }
+            .sortedWith(
+                compareBy<DeckItem>({ it.sortDate == null }, { it.sortDate ?: LocalDateTime.MAX },
+                    { rank(it.chit.priority, PRIORITY_ORDER) }, { rank(it.chit.severity, SEVERITY_ORDER) })
+            )
         // Soon (when shown) holds what is due after today; otherwise everything stays in On Deck
         val soonShown = visible == null || "soon" in visible
+        val habitsToday = onDeck.toList()
+        val habitsLater = soon.toList()
+        val tasksOnDeck = mutableListOf<ChitEntity>()
+        val tasksSoon = mutableListOf<ChitEntity>()
         sortedDeck.forEach { item ->
             val dueAfterToday = item.sortDate != null && !item.late && item.sortDate.isAfter(todayEnd) && !item.chit.dueDatetime.isNullOrBlank()
-            if (soonShown && dueAfterToday) soon.add(item.chit) else onDeck.add(item.chit)
+            if (soonShown && dueAfterToday) tasksSoon.add(item.chit) else tasksOnDeck.add(item.chit)
         }
-        val finalSoon = if (soonShown) soon.toList() else emptyList()
-        val finalOnDeck = if (soonShown) onDeck.toList() else onDeck + soon
+        val finalSoon = if (soonShown) habitsLater + tasksSoon else emptyList()
+        val finalOnDeck = if (soonShown) habitsToday + tasksOnDeck else habitsToday + habitsLater + tasksOnDeck
 
         // ── Step 5: Pinned chits not placed above (lowest priority) ─────────
         fun shown(id: String) = visible == null || id in visible

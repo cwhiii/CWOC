@@ -1,4 +1,6 @@
 # Release Notes — 2026-12-16
+## cwoc_server-20261216_0922
+Omni View: a repeating reminder now shows only its soonest occurrence (Chrono Anchored still shows every occurrence); On Deck is ordered habits first, then dated tasks soonest to latest, then undated ones; the On Deck header has a Dated toggle (alarm day-circle style) that hides tasks without dates; hovering any section (long-press on the app) explains what it holds. Web, mobile and app.
 ## cwoc_server-20261216_0900
 Omni View rebuilt: every chit shows in exactly one section. Reminders hold every unfinished Point in Time chit (greyed before its time, lit after), Chrono Anchored holds status-less events (all-day first), On Deck holds tasks you can work on now (late first, then by due date, priority and severity, skipping tasks with unfinished prerequisites), and Pinned Chits takes any pinned chit not shown elsewhere. New Timeline buttons (1 hr, Day, Week, Month, Year) control how far ahead every section looks. New default layout (left: On Deck, Chrono Anchored, Email; right: Reminders, Pinned Chits) applied to every saved layout once; Soon, Pinned Notes and Pinned Checklists remain optional sections. Web, mobile and app.
 ## cwoc_server-20261216_0630

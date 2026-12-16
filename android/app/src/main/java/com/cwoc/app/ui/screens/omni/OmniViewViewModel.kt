@@ -79,6 +79,13 @@ data class OmniHourlyForecast(
     val weatherCode: Int?
 )
 
+/** Everything the section sorting depends on; any change re-sorts. */
+private data class OmniInputs(
+    val allChits: List<ChitEntity>,
+    val windowId: String,
+    val sections: List<OmniSection>,
+    val datedOnly: Boolean
+)
 /**
  * Serialization model for persisted layout config (matches server omni_layout JSON).
  */
@@ -145,6 +152,9 @@ class OmniViewViewModel @Inject constructor(
         prefs.getString("timeline_window", OmniDeduplicationEngine.WINDOW_DAY) ?: OmniDeduplicationEngine.WINDOW_DAY
     )
     val timelineWindow: StateFlow<String> = _timelineWindow.asStateFlow()
+    // On Deck "Dated" toggle: hide the tasks that have no date
+    private val _datedOnly = MutableStateFlow(prefs.getBoolean("ondeck_dated_only", false))
+    val datedOnly: StateFlow<Boolean> = _datedOnly.asStateFlow()
     private val _pinnedAll = MutableStateFlow<List<ChitEntity>>(emptyList())
     val pinnedAll: StateFlow<List<ChitEntity>> = _pinnedAll.asStateFlow()
 
@@ -184,6 +194,10 @@ class OmniViewViewModel @Inject constructor(
     fun setTimelineWindow(windowId: String) {
         _timelineWindow.value = windowId
         prefs.edit().putString("timeline_window", windowId).apply()
+    }
+    fun setDatedOnly(value: Boolean) {
+        _datedOnly.value = value
+        prefs.edit().putBoolean("ondeck_dated_only", value).apply()
     }
     fun emailNextPage() {
         _emailPage.value = _emailPage.value + 1
@@ -473,8 +487,12 @@ class OmniViewViewModel @Inject constructor(
             combine(
                 chitRepository.getAllNonDeletedLight(),
                 _timelineWindow,
-                _sections
-            ) { allChits, windowId, sections -> Triple(allChits, windowId, sections) }.collect { (allChits, windowId, sections) ->
+                _sections,
+                _datedOnly
+            ) { allChits, windowId, sections, datedOnly -> OmniInputs(allChits, windowId, sections, datedOnly) }.collect { inputs ->
+                val allChits = inputs.allChits
+                val windowId = inputs.windowId
+                val sections = inputs.sections
                 val now = Instant.now()
                 val zone = ZoneId.systemDefault()
                 // Filter out archived and snoozed chits (equivalent to web's filteredChits)
@@ -494,7 +512,8 @@ class OmniViewViewModel @Inject constructor(
                     allChits = allChits,
                     weekStartDay = weekStartDay,
                     visible = visibleIds,
-                    windowId = windowId
+                    windowId = windowId,
+                    datedOnly = inputs.datedOnly
                 )
                 _reminders.value = deduped.reminders
                 _rawEmailChits.value = deduped.email
@@ -676,6 +695,21 @@ class OmniViewViewModel @Inject constructor(
             else -> null
         }
 
+        /** Text shown on hover (web) or long-press (app) to explain what a section holds. */
+        fun sectionDescription(type: OmniSectionType): String = when (type) {
+            OmniSectionType.HST -> "A strip timeline of today: the fill shows the current time, with today's timed events and the weather at their hours."
+            OmniSectionType.WEATHER -> "Today's weather summary for your default location."
+            OmniSectionType.HST_WEATHER -> "The HST strip timeline and the weather summary together."
+            OmniSectionType.HST_TEMP_STRIP -> "The HST strip timeline with a temperature colour strip under it."
+            OmniSectionType.CHRONO_ANCHORED -> "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence."
+            OmniSectionType.REMINDERS -> "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until completed; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence."
+            OmniSectionType.ON_DECK -> "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Dated toggle to hide tasks without dates."
+            OmniSectionType.SOON -> "Tasks due after today (and habits not due today) inside the Timeline you picked."
+            OmniSectionType.EMAIL -> "Your newest unread inbox emails from every account."
+            OmniSectionType.PINNED_NOTES -> "Pinned chits with a note that don't appear in another section."
+            OmniSectionType.PINNED_CHECKLISTS -> "Pinned chits with a checklist that don't appear in another section."
+            OmniSectionType.PINNED_ALL -> "Any pinned chit that doesn't appear in another section, shown as a checklist, a note, or just its title."
+        }
         fun sectionDisplayName(type: OmniSectionType): String = when (type) {
             OmniSectionType.HST -> "HST Bar"
             OmniSectionType.WEATHER -> "Weather"

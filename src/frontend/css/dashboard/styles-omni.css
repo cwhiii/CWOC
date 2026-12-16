@@ -698,3 +698,19 @@
 .reminder-card.omni-reminder-active {
     font-weight: 600;
 }
+
+/* ── On Deck "Dated" toggle: the alarm day-circle look (green on, grey off) as a pill ── */
+.omni-section-header {
+    position: relative;
+}
+.omni-section-header .omni-dated-toggle {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: auto;
+    padding: 0 10px;
+    border-radius: 15px;
+    font-size: 14px;
+    font-family: 'Lora', serif;
+}

@@ -43,19 +43,19 @@ var _omniDefaultLayout = [
 /* ── Section display names and icons ─────────────────────────────────────── */
 
 var _omniSectionMeta = {
-    hst: { label: "HST Bar", icon: "" },
-    weather: { label: "Weather", icon: "" },
-    hst_weather: { label: "HST + Weather", icon: "📊🌤️" },
-    hst_temp_strip: { label: "HST Weather Strip", icon: "" },
-    events_weather: { label: "Events & Weather", icon: "🗓️🌤️" },
-    chrono: { label: "Chrono Anchored", icon: "⏰" },
-    reminders: { label: "Reminders", icon: "📢" },
-    ondeck: { label: "On Deck", icon: "🔜" },
-    soon: { label: "Soon", icon: "🗓️" },
-    email: { label: "Email", icon: "📧" },
-    pinned_notes: { label: "Pinned Notes", icon: "📝" },
-    pinned_checklists: { label: "Pinned Checklists", icon: "☑️" },
-    pinned_all: { label: "Pinned Chits", icon: "📌" }
+    hst: { label: "HST Bar", icon: "", description: "A strip timeline of today: the fill shows the current time, with today's timed events and the weather at their hours." },
+    weather: { label: "Weather", icon: "", description: "Today's weather summary for your default location." },
+    hst_weather: { label: "HST + Weather", icon: "📊🌤", description: "The HST strip timeline and the weather summary side by side." },
+    hst_temp_strip: { label: "HST Weather Strip", icon: "", description: "The HST strip timeline with a temperature colour strip under it." },
+    events_weather: { label: "Events & Weather", icon: "🗓🌤", description: "Today's timed events and the weather side by side." },
+    chrono: { label: "Chrono Anchored", icon: "⏰", description: "Events (chits with Start/End and no Status) happening now or starting inside the Timeline you picked, all-day first. Each leaves when it ends. Repeating events show every occurrence." },
+    reminders: { label: "Reminders", icon: "📢", description: "Point in Time chits that aren't complete, oldest first. Past ones stay (lit) until you press ✔; upcoming ones inside the Timeline are greyed. A repeating reminder shows only its soonest occurrence." },
+    ondeck: { label: "On Deck", icon: "🔜", description: "What you can work on now: habits first, then tasks with a date (soonest first, late ones in red), then tasks with no date. Tasks with unfinished prerequisites or a Start still in the future are left out. Use the Dated toggle to hide tasks without dates." },
+    soon: { label: "Soon", icon: "🗓", description: "Tasks due after today (and habits not due today) inside the Timeline you picked." },
+    email: { label: "Email", icon: "📧", description: "Your newest unread inbox emails from every account." },
+    pinned_notes: { label: "Pinned Notes", icon: "📝", description: "Pinned chits with a note that don't appear in another section." },
+    pinned_checklists: { label: "Pinned Checklists", icon: "☑", description: "Pinned chits with a checklist that don't appear in another section." },
+    pinned_all: { label: "Pinned Chits", icon: "📌", description: "Any pinned chit that doesn't appear in another section, shown as a checklist, a note, or just its title." }
 };
 
 /* ── Omni View entry point ───────────────────────────────────────────────── */
@@ -212,8 +212,14 @@ function _buildOmniSection(sectionConfig, widthClass) {
     if (sectionConfig.id !== "hst" && sectionConfig.id !== "weather" && sectionConfig.id !== "hst_weather" && sectionConfig.id !== "hst_temp_strip") {
         var header = document.createElement("div");
         header.className = "omni-section-header";
+        // Hover text explaining what the section holds (header only, not the whole section)
+        if (meta.description) header.title = meta.description;
         header.innerHTML = (meta.icon ? '<span class="omni-section-icon">' + meta.icon + '</span> ' : '') + meta.label;
 
+        // On Deck: Dated toggle (hide the tasks that have no date)
+        if (sectionConfig.id === "ondeck") {
+            header.appendChild(_buildOmniDatedToggle());
+        }
         // Email section: add a small Check Mail button (icon only)
         if (sectionConfig.id === "email") {
             var checkBtn = document.createElement("button");
@@ -272,6 +278,33 @@ function _omniWindowEnd(now, windowId) {
 /** Habit cycles are measured in days: how many days ahead the window reaches. */
 function _omniWindowDays(windowId) {
     return { hour: 1, day: 1, week: 7, month: 30, year: 365 }[windowId] || 1;
+}
+/* ── On Deck "Dated" toggle (same green-on / grey-off look as the alarm day circles) ── */
+var _omniDatedOnlyKey = 'cwoc_omni_ondeck_dated';
+/** True when On Deck hides the tasks that have no date. */
+function _omniGetDatedOnly() {
+    try { return localStorage.getItem(_omniDatedOnlyKey) === '1'; } catch (e) { return false; }
+}
+/** Builds the Dated toggle for the On Deck header. */
+function _buildOmniDatedToggle() {
+    var pill = document.createElement('label');
+    pill.className = 'cwoc-alarm-day omni-dated-toggle';
+    pill.title = 'Hide the ones without dates';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'cwoc-alarm-day-cb';
+    cb.checked = _omniGetDatedOnly();
+    pill.classList.toggle('cwoc-alarm-day-on', cb.checked);
+    cb.addEventListener('change', function() {
+        try { localStorage.setItem(_omniDatedOnlyKey, cb.checked ? '1' : '0'); } catch (e) { console.error('[OmniDated] could not save', e); }
+        pill.classList.toggle('cwoc-alarm-day-on', cb.checked);
+        if (typeof displayChits === 'function') displayChits();
+    });
+    pill.appendChild(cb);
+    pill.appendChild(document.createTextNode('Dated'));
+    // The header is clickable-neutral; keep clicks from reaching anything behind it
+    pill.addEventListener('click', function(e) { e.stopPropagation(); });
+    return pill;
 }
 /* ── Deduplication Algorithm ──────────────────────────────────────────────── */
 /** Sort rank for Priority (High first) and Severity (Critical first); unset sorts last. */
@@ -460,7 +493,7 @@ function _omniDeduplicateChits(filteredChits, opts) {
                 var s = chit.start_datetime_obj || new Date(chit.start_datetime);
                 onDeck = s <= now; // Start = "can't do before"
                 var e = chit.end_datetime_obj || (chit.end_datetime ? new Date(chit.end_datetime) : null);
-                sortDate = e;
+                sortDate = e || s; // a task with only a Start still counts as dated
             }
         }
         if (onDeck && isTask && _omniHasUnfinishedPrereq(chit, chitsById)) onDeck = false;
@@ -470,9 +503,15 @@ function _omniDeduplicateChits(filteredChits, opts) {
         if (late) result.lateIds.add(chit.id);
         placedIds.add(chit.id);
     });
-    // Reminders: oldest first
+    // Reminders: oldest first. A repeating reminder shows only its soonest occurrence.
     reminderItems.sort(function(a, b) { return a.time - b.time; });
-    result.reminders = reminderItems.map(function(r) { return r.chit; });
+    var seenSeries = new Set();
+    result.reminders = reminderItems.filter(function(r) {
+        if (!r.chit._isVirtual) return true;
+        if (seenSeries.has(r.chit._parentId)) return false;
+        seenSeries.add(r.chit._parentId);
+        return true;
+    }).map(function(r) { return r.chit; });
     // Chrono: all-day first, then by start time
     chronoItems.sort(function(a, b) {
         if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
@@ -481,11 +520,15 @@ function _omniDeduplicateChits(filteredChits, opts) {
     result.chrono = chronoItems;
     // The HST bar and weather combos only plot timed events from today
     result.chronoHst = chronoItems.filter(function(i) { return !i.allDay && i.start <= todayEnd; });
-    // On Deck order: late first, then soonest Due/End, then undated; ties by Priority then Severity
+    // On Deck order: habits first, then tasks with a date (soonest to latest; late ones are the
+    // earliest and show red), then tasks without a date; ties by Priority then Severity.
+    // The Dated toggle hides the tasks without a date.
+    if (opts.datedOnly === undefined ? _omniGetDatedOnly() : opts.datedOnly) {
+        deckItems = deckItems.filter(function(item) { return !!item.dueDate; });
+    }
     var priorityOrder = ['High', 'Medium', 'Low'];
     var severityOrder = ['Critical', 'Major', 'Normal', 'Minor'];
     deckItems.sort(function(a, b) {
-        if (a.late !== b.late) return a.late ? -1 : 1;
         var aT = a.dueDate ? a.dueDate.getTime() : Infinity;
         var bT = b.dueDate ? b.dueDate.getTime() : Infinity;
         if (aT !== bT) return aT < bT ? -1 : 1;
@@ -495,23 +538,19 @@ function _omniDeduplicateChits(filteredChits, opts) {
     });
     // Soon (when shown) holds what is due after today; otherwise everything stays in On Deck
     var soonShown = !visible || visible.has('soon');
+    var habitsToday = result.ondeck;   // habits due today (pushed in step 2)
+    var habitsLater = result.soon;     // habits whose cycle ends later inside the window
+    var tasksDeck = [];
+    var tasksSoon = [];
     deckItems.forEach(function(item) {
         if (soonShown && item.chit.due_datetime && item.dueDate && !item.late && item.dueDate > todayEnd) {
-            result.soon.push(item);
+            tasksSoon.push(item);
         } else {
-            result.ondeck.push(item);
+            tasksDeck.push(item);
         }
     });
-    if (!soonShown) {
-        result.ondeck = result.ondeck.concat(result.soon);
-        result.soon = [];
-    }
-    // Habits first in On Deck (they were pushed before the tasks); keep late tasks above them
-    result.ondeck.sort(function(a, b) {
-        var aLate = !!a.late, bLate = !!b.late;
-        if (aLate !== bLate) return aLate ? -1 : 1;
-        return 0;
-    });
+    result.ondeck = soonShown ? habitsToday.concat(tasksDeck) : habitsToday.concat(habitsLater, tasksDeck);
+    result.soon = soonShown ? habitsLater.concat(tasksSoon) : [];
     result.soon.sort(function(a, b) {
         return (a.dueDate || new Date(9999, 0)) - (b.dueDate || new Date(9999, 0));
     });
@@ -1033,11 +1072,19 @@ function _renderOmniReminders(contentEl, reminderChits, viSettings) {
                 cwocUndoToast('✓ ' + (chitRef.title || 'Reminder'), {
                     duration: 5000,
                     onExpire: function() {
-                        fetch('/api/chits/' + encodeURIComponent(chitRef.id) + '/fields', {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ status: 'Complete', archived: true })
-                        }).then(function(r) {
+                        // A repeating reminder completes only this occurrence; the next one then shows
+                        var completeRequest = chitRef._isVirtual
+                            ? fetch('/api/chits/' + encodeURIComponent(chitRef._parentId) + '/recurrence-exceptions', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ exception: { date: chitRef._virtualDate, completed: true } })
+                            })
+                            : fetch('/api/chits/' + encodeURIComponent(chitRef.id) + '/fields', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ status: 'Complete', archived: true })
+                            });
+                        completeRequest.then(function(r) {
                             if (r.ok) {
                                 cardRef.remove();
                                 if (typeof fetchChits === 'function') fetchChits();
