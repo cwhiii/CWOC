@@ -41,6 +41,8 @@ When you tap the FAB to create a new chit from a C CAPTN view, the [editor](/edi
 - This behavior is consistent across web desktop, mobile web, and the Android app
 
 ## Repeat
+**Switching date modes keeps your date and time.** Changing between Start/End, Due, Point in Time and Perpetual copies the current date and time into the new mode (Start/End uses its start; Due and Point in Time use their single value). Switching from Due to Start/End makes the due date and time the start, and the reverse.
+
 The **Repeat** checkbox appears under every date mode except None, including **Point in Time**. See [Recurrence](/frontend/html/help.html#recurrence) for patterns, the day circles used for weekly custom repeats, and how reminders fire for each occurrence. Email chits cannot repeat.
 ## Timezone Picker
 

@@ -368,19 +368,31 @@ fun DateZone(
                                 .clickable(
                                     enabled = !(mode == DateMode.NONE && habitActive),
                                     onClick = {
+                                        // Carry the existing date/time into the new mode's field
+                                        val carriedValue = if (mode != currentMode) {
+                                            when (currentMode) {
+                                                DateMode.START_END, DateMode.PERPETUAL -> startDatetime
+                                                DateMode.DUE -> dueDatetime
+                                                DateMode.POINT_IN_TIME -> pointInTime
+                                                DateMode.NONE -> null
+                                            }
+                                        } else null
+                                        val carriedHasTime = parseIsoDatetime(carriedValue)
+                                            ?.let { it.hour != 0 || it.minute != 0 } == true
                                         applyDateMode(
                                             mode, onStartDatetimeChange, onEndDatetimeChange,
                                             onDueDatetimeChange, onPointInTimeChange, onPerpetualChange,
                                             currentStartDatetime = startDatetime,
                                             currentDueDatetime = dueDatetime,
-                                            currentPointInTime = pointInTime
+                                            currentPointInTime = pointInTime,
+                                            carriedValue = carriedValue
                                         )
                                         // Task 14: Clear forced DUE mode and highlight on any mode change
                                         forcedDueMode = false
                                         showDueDateHighlight = false
                                         // 11.6: Auto-default all-day on first activation of Start/End, Due, or Perpetual
                                         // Only when not suppressed during load
-                                        if (!suppressUnsaved && mode != DateMode.NONE && mode != DateMode.POINT_IN_TIME && !allDay) {
+                                        if (!suppressUnsaved && mode != DateMode.NONE && mode != DateMode.POINT_IN_TIME && !allDay && !carriedHasTime) {
                                             allDayAutoDefaulted = true
                                             onAllDayChange(true)
                                         }
@@ -1528,7 +1540,8 @@ private fun applyDateMode(
     onPerpetualChange: (Boolean) -> Unit,
     currentStartDatetime: String? = null,
     currentDueDatetime: String? = null,
-    currentPointInTime: String? = null
+    currentPointInTime: String? = null,
+    carriedValue: String? = null
 ) {
     val today = LocalDate.now().atStartOfDay().format(ISO_LOCAL_DATETIME_FORMATTER)
     when (mode) {
@@ -1537,7 +1550,9 @@ private fun applyDateMode(
             onPointInTimeChange(null)
             onPerpetualChange(false)
             // Ensure start date is set so deriveDateMode detects START_END
-            if (currentStartDatetime.isNullOrBlank()) {
+            if (!carriedValue.isNullOrBlank()) {
+                onStartDatetimeChange(carriedValue)
+            } else if (currentStartDatetime.isNullOrBlank()) {
                 onStartDatetimeChange(today)
             }
         }
@@ -1547,7 +1562,9 @@ private fun applyDateMode(
             onPointInTimeChange(null)
             onPerpetualChange(false)
             // Ensure due date is set so deriveDateMode detects DUE
-            if (currentDueDatetime.isNullOrBlank()) {
+            if (!carriedValue.isNullOrBlank()) {
+                onDueDatetimeChange(carriedValue)
+            } else if (currentDueDatetime.isNullOrBlank()) {
                 onDueDatetimeChange(today)
             }
         }
@@ -1556,6 +1573,7 @@ private fun applyDateMode(
             onDueDatetimeChange(null)
             onPointInTimeChange(null)
             onPerpetualChange(true)
+            if (!carriedValue.isNullOrBlank()) onStartDatetimeChange(carriedValue)
         }
         DateMode.POINT_IN_TIME -> {
             onStartDatetimeChange(null)
@@ -1563,7 +1581,9 @@ private fun applyDateMode(
             onDueDatetimeChange(null)
             onPerpetualChange(false)
             // Set point in time so deriveDateMode detects it immediately
-            if (currentPointInTime.isNullOrBlank()) {
+            if (!carriedValue.isNullOrBlank()) {
+                onPointInTimeChange(carriedValue)
+            } else if (currentPointInTime.isNullOrBlank()) {
                 val now = LocalDateTime.now().format(ISO_LOCAL_DATETIME_FORMATTER)
                 onPointInTimeChange(now)
             }

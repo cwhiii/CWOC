@@ -2722,7 +2722,8 @@ Date mode system, recurrence picker, time picker dropdown, and date-clearing hel
 | Symbol | Description |
 |--------|-------------|
 | `_dateModeSuppressUnsaved` | Flag to suppress unsaved marking during init |
-| `onDateModeChange()` | Handle date mode radio button change — show/hide Start/End, Due, Perpetual, or None fields; handles ♾️ Perpetual radio (sets start=now, disables end date) and updates dependent UI |
+| `_carryOverDateTime(fromMode, toMode)` | Copy date/time from the previous date mode's fields into the new mode's fields |
+| `onDateModeChange()` | Handle date mode radio button change (carries date/time over from the previous mode) — show/hide Start/End, Due, Perpetual, or None fields; handles ♾️ Perpetual radio (sets start=now, disables end date) and updates dependent UI |
 | `onDueCompleteToggle()` | Toggle status to Complete when the Due date Complete checkbox is checked |
 | `onStatusChange()` | Sync the Due Complete checkbox when the status dropdown changes |
 | `_detectDateMode(chit)` | Detect the date mode (`'due'`, `'startend'`, or `'none'`) from a chit object |

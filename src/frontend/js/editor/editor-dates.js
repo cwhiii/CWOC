@@ -11,9 +11,45 @@
 
 // ── Date mode radio buttons ──────────────────────────────────────────────────
 var _dateModeSuppressUnsaved = false; // suppress during init (var for cross-script access)
+var _prevDateMode = 'none'; // mode active before the current change (for carry-over)
+
+// Date/time input IDs per mode. Perpetual shares the start fields.
+var _DATE_MODE_FIELDS = {
+  startend:    { date: 'start_datetime',     time: 'start_time' },
+  perpetual:   { date: 'start_datetime',     time: 'start_time' },
+  due:         { date: 'due_datetime',       time: 'due_time' },
+  pointintime: { date: 'point_in_time_date', time: 'point_in_time_time' }
+};
+
+/**
+ * Copy the date/time from the previous mode's fields into the new mode's
+ * fields (start/end and perpetual use start; due uses due; point in time uses
+ * its own). Returns true if a time-of-day was carried over.
+ */
+function _carryOverDateTime(fromMode, toMode) {
+  var from = _DATE_MODE_FIELDS[fromMode];
+  var to = _DATE_MODE_FIELDS[toMode];
+  if (!from || !to || from.date === to.date) return false;
+  var fromDate = document.getElementById(from.date);
+  var fromTime = document.getElementById(from.time);
+  var toDate = document.getElementById(to.date);
+  var toTime = document.getElementById(to.time);
+  if (!fromDate || !fromDate.value || !toDate) return false;
+  console.log('[DateModeCarry] ' + fromMode + ' -> ' + toMode + ': date=' + fromDate.value +
+    ' time=' + (fromTime ? fromTime.value : ''));
+  toDate.value = fromDate.value;
+  var carriedTime = !!(fromTime && fromTime.value);
+  if (toTime) toTime.value = fromTime ? fromTime.value : '';
+  return carriedTime;
+}
 
 function onDateModeChange() {
   const mode = document.querySelector('input[name="dateMode"]:checked')?.value || 'none';
+  var _carriedTime = false;
+  if (!_dateModeSuppressUnsaved && mode !== _prevDateMode) {
+    _carriedTime = _carryOverDateTime(_prevDateMode, mode);
+  }
+  _prevDateMode = mode;
   const startEndFields = document.getElementById('startEndFields');
   const dueFields = document.getElementById('dueFields');
   const perpetualFields = document.getElementById('perpetualFields');
@@ -102,7 +138,7 @@ function onDateModeChange() {
 
   // Auto-default to all-day when a date mode is first activated
   if (!_dateModeSuppressUnsaved && (mode === 'due' || mode === 'startend' || mode === 'perpetual')) {
-    if (allDayCheckbox && !allDayCheckbox.checked) {
+    if (allDayCheckbox && !allDayCheckbox.checked && !_carriedTime) {
       window._allDayAutoDefaulted = true;
       allDayCheckbox.checked = true;
       // Don't call toggleAllDay — keep time inputs visible
