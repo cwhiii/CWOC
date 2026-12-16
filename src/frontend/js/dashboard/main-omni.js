@@ -933,13 +933,22 @@ function _renderOmniChrono(contentEl, chronoItems, viSettings) {
     }, 60000);
 }
 
+/** All-day chits show the label "All Day" in the time column of any Omni section that shows times. */
+function _omniLabelAllDay(cardEl, chit) {
+    if (!cardEl || !(chit.all_day || chit.allDay)) return;
+    var timeCol = cardEl.querySelector('.time-column');
+    if (timeCol) timeCol.textContent = 'All Day';
+}
 /**
  * Chrono Anchored time label by timeline: 1 hr / Day show the time (as the card already does),
  * Week shows the day and the time, Month and Year show the date with no time.
  */
 function _omniSetChronoTimeLabel(cardEl, item) {
     var windowId = _omniGetWindow();
-    if (windowId === 'hour' || windowId === 'day') return;
+    if (windowId === 'hour' || windowId === 'day') {
+        if (item.allDay) _omniLabelAllDay(cardEl, item.chit);
+        return;
+    }
     var timeCol = cardEl.querySelector('.time-column');
     if (!timeCol || !item.start) return;
     var start = item.start;
@@ -1233,7 +1242,10 @@ function _renderOmniOnDeck(contentEl, ondeckItems, viSettings) {
         } else {
             // Events and tasks — reuse _buildItineraryEvent
             var el = _buildItineraryEvent(item.chit, viSettings);
-            if (el) contentEl.appendChild(el);
+            if (el) {
+                _omniLabelAllDay(el, item.chit);
+                contentEl.appendChild(el);
+            }
         }
     });
 }
@@ -1319,6 +1331,7 @@ function _renderOmniSoon(contentEl, soonItems, viSettings) {
             // Events and tasks — reuse _buildItineraryEvent
             var el = _buildItineraryEvent(item.chit, viSettings);
             if (el) {
+                _omniLabelAllDay(el, item.chit);
                 // Add due-date badge
                 var dueBadge = _buildDueDateBadge(item.dueDate, now);
                 if (dueBadge) el.appendChild(dueBadge);

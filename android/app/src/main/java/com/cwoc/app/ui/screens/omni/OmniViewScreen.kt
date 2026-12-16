@@ -803,7 +803,7 @@ private fun Modifier.omniLateBorder(isLate: Boolean): Modifier =
  * Week shows the day and the time, Month and Year show the date with no time.
  */
 private fun omniChronoLabel(chit: ChitEntity, datetime: String?, windowId: String): String {
-    val start = parseStoredDateTime(datetime) ?: return if (chit.allDay) "All day" else "—"
+    val start = parseStoredDateTime(datetime) ?: return if (chit.allDay) "All Day" else "—"
     val locale = java.util.Locale.getDefault()
     return when (windowId) {
         OmniDeduplicationEngine.WINDOW_WEEK -> {
@@ -814,7 +814,7 @@ private fun omniChronoLabel(chit: ChitEntity, datetime: String?, windowId: Strin
             val pattern = if (start.year == LocalDate.now().year) "MMM d" else "MMM d, yyyy"
             start.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
         }
-        else -> if (chit.allDay) "All day" else DateUtils.formatDisplayTime(datetime!!)
+        else -> if (chit.allDay) "All Day" else DateUtils.formatDisplayTime(datetime!!)
     }
 }
 
@@ -964,7 +964,7 @@ private fun OmniChitCard(
     ) {
         // Time column for On Deck
         if (sectionType == OmniSectionType.ON_DECK) {
-            val timeText = chit.startDatetime?.let { DateUtils.formatDisplayTime(it) }
+            val timeText = if (chit.allDay) "All Day" else chit.startDatetime?.let { DateUtils.formatDisplayTime(it) }
                 ?: chit.dueDatetime?.let { DateUtils.formatDisplayTime(it) }
                 ?: ""
             if (timeText.isNotEmpty()) {
