@@ -1,4 +1,6 @@
 # Release Notes — 2026-12-16
+## cwoc_server-20261216_1005
+Omni View: all-day events in Chrono Anchored now show All Day on the Week, Month and Year timelines too (with the day or date), and the web logs each Chrono card's all-day state to the browser console for diagnosis. Web, mobile and app.
 ## cwoc_server-20261216_1001
 Omni View: all-day items show the label All Day in the time column of Chrono Anchored (1 hr and Day), On Deck and Soon. Web, mobile and app.
 ## cwoc_server-20261216_0957

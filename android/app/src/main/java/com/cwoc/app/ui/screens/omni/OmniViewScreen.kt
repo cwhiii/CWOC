@@ -808,11 +808,11 @@ private fun omniChronoLabel(chit: ChitEntity, datetime: String?, windowId: Strin
     return when (windowId) {
         OmniDeduplicationEngine.WINDOW_WEEK -> {
             val day = start.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, locale)
-            if (chit.allDay) day else day + " " + DateUtils.formatDisplayTime(datetime!!)
+            if (chit.allDay) "$day All Day" else day + " " + DateUtils.formatDisplayTime(datetime!!)
         }
         OmniDeduplicationEngine.WINDOW_MONTH, OmniDeduplicationEngine.WINDOW_YEAR -> {
             val pattern = if (start.year == LocalDate.now().year) "MMM d" else "MMM d, yyyy"
-            start.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+            start.format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale)) + if (chit.allDay) " All Day" else ""
         }
         else -> if (chit.allDay) "All Day" else DateUtils.formatDisplayTime(datetime!!)
     }

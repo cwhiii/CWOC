@@ -942,9 +942,11 @@ function _omniLabelAllDay(cardEl, chit) {
 /**
  * Chrono Anchored time label by timeline: 1 hr / Day show the time (as the card already does),
  * Week shows the day and the time, Month and Year show the date with no time.
+ * All-day events show "All Day" instead of a time on every timeline.
  */
 function _omniSetChronoTimeLabel(cardEl, item) {
     var windowId = _omniGetWindow();
+    console.log('[OmniAllDay] chrono card:', item.chit.id, 'title=', item.chit.title, 'allDay=', item.allDay, 'window=', windowId, 'hasTimeColumn=', !!cardEl.querySelector('.time-column'));
     if (windowId === 'hour' || windowId === 'day') {
         if (item.allDay) _omniLabelAllDay(cardEl, item.chit);
         return;
@@ -954,12 +956,12 @@ function _omniSetChronoTimeLabel(cardEl, item) {
     var start = item.start;
     if (windowId === 'week') {
         var dayName = start.toLocaleDateString(undefined, { weekday: 'short' });
-        var timeText = item.allDay ? '' : ' ' + ((typeof formatTime === 'function') ? formatTime(start) : start.toTimeString().slice(0, 5));
+        var timeText = item.allDay ? ' All Day' : ' ' + ((typeof formatTime === 'function') ? formatTime(start) : start.toTimeString().slice(0, 5));
         timeCol.textContent = dayName + timeText;
     } else {
         var dateOpts = { month: 'short', day: 'numeric' };
         if (start.getFullYear() !== new Date().getFullYear()) dateOpts.year = 'numeric';
-        timeCol.textContent = start.toLocaleDateString(undefined, dateOpts);
+        timeCol.textContent = start.toLocaleDateString(undefined, dateOpts) + (item.allDay ? ' All Day' : '');
     }
 }
 /**
